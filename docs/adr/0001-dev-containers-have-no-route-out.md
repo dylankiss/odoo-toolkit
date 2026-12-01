@@ -1,5 +1,8 @@
 # Dev containers have no route out except the egress proxy
 
+Amended by [ADR 0002](0002-editor-on-the-host-agents-in-the-agent-container.md): the dev container became the agent
+container, and the editor runs on the user's machine.
+
 AI agents work in the dev containers and can read the whole multiverse and every database of the shared PostgreSQL, so
 the dev container sits on an internal Docker network with no route out. Its only exit is the egress proxy, which lets the
 allowed domains through (Anthropic's hosts, what Visual Studio Code needs and Odoo's own hosts, by default). Odoo that needs the internet
