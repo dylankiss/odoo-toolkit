@@ -231,6 +231,14 @@ def _pull(tag: str, arch: Arch) -> bool:
     return True
 
 
+def get_network_id(network: str) -> str | None:
+    """Get the ID of a Docker network, or None if there is no such network."""
+    result = subprocess.run(
+        ["docker", "network", "inspect", "--format", "{{.Id}}", network], capture_output=True, text=True, check=False
+    )
+    return (result.stdout.strip() or None) if not result.returncode else None
+
+
 def get_image_id(image: str) -> str | None:
     """Get the ID of an image on this machine, or None if it isn't there."""
     result = subprocess.run(
@@ -242,7 +250,7 @@ def get_image_id(image: str) -> str | None:
 def remove_replaced_image(image: str, previous_id: str | None) -> None:
     """Remove the build an image pointed to before a pull, which now only takes space.
 
-    A build that a container still uses stays. Opening a stopped dev container created from it removes both, and
+    A build that a container still uses stays. Starting a stopped agent container created from it removes both, and
     `otk dev clean` removes the rest once their containers are gone.
 
     :param image: The image, like `dylankiss/odoo-dev:19.0`.

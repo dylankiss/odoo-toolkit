@@ -77,4 +77,6 @@ source = ["odoo_toolkit"]
 [tool.coverage.report]
 # Report only: which modules lack tests, without failing the build.
 skip_covered = true
+# What only runs when a file is run as a script, like the idle watcher in the agent container.
+exclude_also = ['if __name__ == "__main__":']
 show_missing = false

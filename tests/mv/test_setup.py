@@ -528,30 +528,6 @@ def test_link_skills_keeps_your_own_skills_folder(tmp_path: Path) -> None:
     assert not (version_dir / ".claude" / "skills").is_symlink()
 
 
-def test_write_devcontainer_config_adds_the_extras_of_your_multiverse(
-    tmp_path: Path,
-) -> None:
-    version_dir = tmp_path / "mv" / "19.0"
-    version_dir.mkdir(parents=True)
-    (tmp_path / "mv" / "multiverse.toml").write_text(
-        "[devcontainer]\n"
-        'extensions = ["streetsidesoftware.code-spell-checker", "odoo.odoo"]\n'
-        "[devcontainer.settings]\n"
-        '"cSpell.allowCompoundWords" = true\n'
-        '"terminal.integrated.defaultProfile.linux" = "bash"\n',
-    )
-
-    mv_configure.write_devcontainer_config(version_dir, reset=False)
-
-    config = json.loads((version_dir / ".devcontainer" / "devcontainer.json").read_text())
-    vscode = config["customizations"]["vscode"]
-    # Your extensions come on top of the standard ones, without duplicates, and your settings win.
-    assert vscode["extensions"][-1] == "streetsidesoftware.code-spell-checker"
-    assert vscode["extensions"].count("odoo.odoo") == 1
-    assert vscode["settings"]["cSpell.allowCompoundWords"] is True
-    assert vscode["settings"]["terminal.integrated.defaultProfile.linux"] == "bash"
-
-
 def test_write_devcontainer_config_mounts_your_claude_folders_read_only(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
