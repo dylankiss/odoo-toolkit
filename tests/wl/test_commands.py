@@ -8,6 +8,7 @@ from typer.testing import CliRunner
 from odoo_toolkit.common import get_config_file
 from odoo_toolkit.main import app
 from odoo_toolkit.wl import common as wl_common
+from odoo_toolkit.wl import copy as wl_copy
 from odoo_toolkit.wl import update_teams as wl_update_teams
 from odoo_toolkit.wl import upload as wl_upload
 from odoo_toolkit.wl.authors import ConfigError
@@ -140,6 +141,32 @@ def test_cli_copy_invalid_arguments_exit_with_an_error() -> None:
     result = CliRunner().invoke(app, ["wl", "copy", "-p", "odoo-19", "-l", "fr,nl", "-L", "de"])
     assert result.exit_code == 1
     assert "exactly one source language" in result.output
+
+
+@pytest.mark.usefixtures("weblate_token")
+def test_cli_copy_can_add_the_translations_as_needing_editing(monkeypatch: pytest.MonkeyPatch) -> None:
+    sent: list[tuple[tuple[object, ...], dict[str, Any]]] = []
+
+    def fetch(*_args: object, **_kwargs: object) -> wl_common.LanguageFiles:
+        return wl_common.LanguageFiles(files={"account": b'msgid "a"\nmsgstr "b"\n'})
+
+    def request(_: WeblateApi, *args: object, **kwargs: Any) -> dict[str, int]:  # noqa: ANN401
+        sent.append((args, kwargs))
+        return {"accepted": 1, "skipped": 0, "not_found": 0, "total": 1}
+
+    monkeypatch.setattr(wl_copy, "fetch_language_files", fetch)
+    monkeypatch.setattr(WeblateApi, "request", request)
+
+    result = CliRunner().invoke(
+        app,
+        ["wl", "copy", "-p", "odoo-19", "-l", "fr", "-L", "fr_BE", "-c", "account", "-C", "account", "-m", "fuzzy"],
+    )
+
+    assert result.exit_code == 0, result.output
+    assert len(sent) == 1
+    args, kwargs = sent[0]
+    assert args[1:] == ("POST", "/api/translations/odoo-19/account/fr_BE/file/")
+    assert kwargs["data"]["method"] == "fuzzy"
 
 
 @pytest.mark.usefixtures("weblate_token")

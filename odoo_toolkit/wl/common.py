@@ -483,6 +483,7 @@ class UploadMethod(StrEnum):
     TRANSLATE = "translate"
     APPROVE = "approve"
     SUGGEST = "suggest"
+    FUZZY = "fuzzy"
 
 
 class UploadConflicts(StrEnum):
@@ -506,8 +507,8 @@ MethodOption = Annotated[
     Option(
         "--method",
         "-m",
-        help="Upload the translations as reviewed strings (`approve`), non-reviewed strings (`translate`), or "
-        "suggestions (`suggest`).",
+        help="Upload the translations as reviewed strings (`approve`), non-reviewed strings (`translate`), "
+        "suggestions (`suggest`), or strings that need editing (`fuzzy`).",
     ),
 ]
 OverwriteOption = Annotated[
