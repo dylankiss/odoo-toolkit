@@ -3,7 +3,7 @@ import subprocess
 import pytest
 
 from odoo_toolkit.dev import claude_code
-from odoo_toolkit.dev.claude_code import ClaudeCodeInstallError, install_claude_code
+from odoo_toolkit.dev.claude_code import ClaudeCodeInstallError, has_claude_code, install_claude_code
 
 IMAGE = "dylankiss/odoo-dev:19.0"
 
@@ -157,3 +157,11 @@ def test_fails_when_the_installer_doesnt_say_which_version_it_installed(monkeypa
         install_claude_code(IMAGE, arch="arm64")
 
     assert docker.removed() == []
+
+
+def test_has_claude_code_once_a_latest_one_is_installed(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeDocker(monkeypatch, installed=("2.1.400",), latest_link="2.1.400")
+    assert has_claude_code(IMAGE, arch="arm64")
+
+    FakeDocker(monkeypatch)
+    assert not has_claude_code(IMAGE, arch="arm64")

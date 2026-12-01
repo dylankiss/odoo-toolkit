@@ -8,7 +8,11 @@ hosts has to be an allowed domain, and nothing in an agent container can change 
 
 import re
 import subprocess
+import time
 from collections.abc import Collection
+from pathlib import Path
+
+from odoo_toolkit.common import get_state_dir
 
 from .images import Arch
 
@@ -18,6 +22,8 @@ CLAUDE_CODE_VERSIONS_DIR = f"{CLAUDE_CODE_DIR}/versions"
 CLAUDE_CODE_LATEST = f"{CLAUDE_CODE_DIR}/latest"
 # How many of the versions installed last the volume keeps, besides the ones in use.
 KEPT_VERSIONS = 3
+# How often `otk dev claude` checks for the latest version, in seconds.
+CHECK_INTERVAL = 24 * 60 * 60
 # The versions the official installer takes, besides channels like `latest`.
 VERSION_PATTERN = re.compile(r"\d+\.\d+\.\d+(-[0-9A-Za-z.-]+)?")
 
@@ -57,6 +63,27 @@ EXES_SCRIPT = 'for exe in /proc/[0-9]*/exe; do readlink "$exe"; done 2>/dev/null
 
 class ClaudeCodeInstallError(Exception):
     """Installing Claude Code failed."""
+
+
+def get_check_file() -> Path:
+    """Get the file whose time is the last time the latest Claude Code was installed, in the state folder."""
+    return get_state_dir() / "claude-code-checked"
+
+
+def is_check_due(*, now: float | None = None) -> bool:
+    """Check whether it's time to install the latest Claude Code again: never done, or more than a day ago."""
+    try:
+        checked = get_check_file().stat().st_mtime
+    except OSError:
+        return True
+    return (time.time() if now is None else now) - checked >= CHECK_INTERVAL
+
+
+def record_check() -> None:
+    """Remember that the latest Claude Code was installed now."""
+    check_file = get_check_file()
+    check_file.parent.mkdir(parents=True, exist_ok=True)
+    check_file.touch()
 
 
 def install_claude_code(image: str, *, arch: Arch, version: str | None = None) -> tuple[str, bool]:
@@ -102,6 +129,15 @@ def install_claude_code(image: str, *, arch: Arch, version: str | None = None) -
             read_only=False,
         )
     return new_version, new_version not in installed
+
+
+def has_claude_code(image: str, *, arch: Arch) -> bool:
+    """Check whether the volume has a latest Claude Code, the one the agent containers run.
+
+    :param image: The image the container that looks runs, the one of a version.
+    :param arch: The architecture of the image.
+    """
+    return _list_versions(image, arch)[0] is not None
 
 
 def _get_versions_to_remove(newest_first: list[str], *, keep: Collection[str]) -> list[str]:

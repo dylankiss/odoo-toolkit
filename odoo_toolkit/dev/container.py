@@ -27,6 +27,8 @@ from .runtime import (
 )
 
 INSTRUCTIONS_TEMPLATE = MULTIVERSE_CONFIG_DIR / ".devcontainer" / "CLAUDE.md"
+# The instructions of the agent container, where the editor runs on your machine.
+AGENT_INSTRUCTIONS_TEMPLATE = Path(__file__).parent / "agent_files" / "CLAUDE.md"
 
 # Where the container gets your Claude Code plugins, as a read-only seed Claude Code loads them from, and where Claude
 # Code reads the settings enabling them, which nothing in the container can change.
@@ -103,13 +105,16 @@ class AgentContainerSpec:
         return (Mount("bind", self.multiverse_dir, self.multiverse_dir), *self.mounts)
 
 
-def build_agent_container_spec(version_dir: Path, *, files_dir: Path) -> AgentContainerSpec:
+def build_agent_container_spec(
+    version_dir: Path, *, files_dir: Path, instructions_template: Path = INSTRUCTIONS_TEMPLATE
+) -> AgentContainerSpec:
     """Build the specification of the agent container of a version directory.
 
     It only reads: your multiverse, its configuration and your Claude Code configuration.
 
     :param version_dir: The version directory.
     :param files_dir: Where the files the container mounts are written, outside its reach.
+    :param instructions_template: The instructions for Claude Code in the container.
     :return: The specification.
     """
     multiverse_dir = version_dir.parent
@@ -143,7 +148,7 @@ def build_agent_container_spec(version_dir: Path, *, files_dir: Path) -> AgentCo
         **GIT_ENV,
     }
     files: dict[Path, str | None] = {
-        instructions_file: _get_instructions(version_dir, odoo_args=get_odoo_args(version_dir)),
+        instructions_file: _get_instructions(version_dir, instructions_template, odoo_args=get_odoo_args(version_dir)),
         **claude_files,
     }
     return AgentContainerSpec(
@@ -248,10 +253,10 @@ def _get_proxy_env() -> dict[str, str]:
     }
 
 
-def _get_instructions(version_dir: Path, *, odoo_args: list[str]) -> str:
+def _get_instructions(version_dir: Path, template: Path, *, odoo_args: list[str]) -> str:
     """Get the instructions for Claude Code in the agent container of a version directory."""
     repos = sorted(path.name for path in version_dir.iterdir() if (path / ".git").exists())
-    return Template(INSTRUCTIONS_TEMPLATE.read_text(encoding="utf-8")).safe_substitute(
+    return Template(template.read_text(encoding="utf-8")).safe_substitute(
         version=version_dir.name,
         multiverse_dir=version_dir.parent,
         version_dir=version_dir,
