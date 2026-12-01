@@ -578,7 +578,7 @@ $ otk wl copy -p odoo-18 -P odoo-19 -c l10n_be -l nl,fr,de
 * `-q, --query <str>`: Specify which strings need to be copied over by using a Weblate search string. Copies all translated strings if not specified.
 * `-a, --author <str>`: The author of the uploaded translations: the short name of a translator in your configuration file (see `otk wl authors`), or a full name. If not set, the user of the API token is the author.
 * `-e, --email <str>`: The author's email, for an author that isn't in your configuration file. Weblate finds the author's account by it.
-* `-m, --method <translate|approve|suggest>`: Upload the translations as reviewed strings (`approve`), non-reviewed strings (`translate`), or suggestions (`suggest`).  [default: `translate`]
+* `-m, --method <translate|approve|suggest|fuzzy>`: Upload the translations as reviewed strings (`approve`), non-reviewed strings (`translate`), suggestions (`suggest`), or strings that need editing (`fuzzy`).  [default: `translate`]
 * `-o, --overwrite <ignore|replace-translated|replace-approved>`: Don't overwrite existing translations (`ignore`), overwrite only non-reviewed translations (`replace-translated`), or overwrite even approved translations (`replace-approved`).  [default: `ignore`]
 * `--help`: Show this message and exit.
 
@@ -667,7 +667,7 @@ $ otk wl upload -p odoo-19 -l fr -m suggest
 * `-c, --component <list[str]>`: The Weblate components to upload translations to. You can use glob patterns. Uploads all matching files if none are specified.
 * `-a, --author <str>`: The author of the uploaded translations: the short name of a translator in your configuration file (see `otk wl authors`), or a full name. If not set, the user of the API token is the author.
 * `-e, --email <str>`: The author's email, for an author that isn't in your configuration file. Weblate finds the author's account by it.
-* `-m, --method <translate|approve|suggest>`: Upload the translations as reviewed strings (`approve`), non-reviewed strings (`translate`), or suggestions (`suggest`).  [default: `translate`]
+* `-m, --method <translate|approve|suggest|fuzzy>`: Upload the translations as reviewed strings (`approve`), non-reviewed strings (`translate`), suggestions (`suggest`), or strings that need editing (`fuzzy`).  [default: `translate`]
 * `-o, --overwrite <ignore|replace-translated|replace-approved>`: Don't overwrite existing translations (`ignore`), overwrite only non-reviewed translations (`replace-translated`), or overwrite even approved translations (`replace-approved`).  [default: `ignore`]
 * `-f, --fuzzy <ignore|process|approve>`: Ignore fuzzy translations (`ignore`), mark them as "Needs editing" (`process`), or add them as regular translations (`approve`).  [default: `process`]
 * `--help`: Show this message and exit.
