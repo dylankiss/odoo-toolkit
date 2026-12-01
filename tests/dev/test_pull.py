@@ -5,6 +5,7 @@ from typer import Exit
 from typer.testing import CliRunner
 
 from odoo_toolkit.dev import pull
+from odoo_toolkit.dev.claude_code import ClaudeCodeInstallError
 from odoo_toolkit.main import app
 from odoo_toolkit.versions import OdooVersion
 
@@ -22,6 +23,8 @@ class FakeDocker:
         built_here: tuple[str, ...] = (),
         failing: tuple[str, ...] = (),
         db_running: bool = False,
+        claude_code: tuple[str, bool] | ClaudeCodeInstallError = ("2.1.400", False),
+        native_arch: str = "arm64",
     ) -> None:
         self.ids = {f"dylankiss/odoo-dev:{tag}": "old" for tag in odoo_tags.split() if tag != "<none>"}
         self.inspected: list[str] = []
@@ -33,6 +36,8 @@ class FakeDocker:
         self.pulled: list[str] = []
         self.removed: list[tuple[str, str | None]] = []
         self.started: list[bool] = []
+        self.claude_code = claude_code
+        self.claude_code_installs: list[tuple[str, str, str | None]] = []
         monkeypatch.setattr(pull.subprocess, "run", self.run)
         monkeypatch.setattr(pull, "check_docker", lambda: None)
         monkeypatch.setattr(pull, "get_image_id", self.ids.get)
@@ -42,6 +47,8 @@ class FakeDocker:
         monkeypatch.setattr(pull, "remove_replaced_image", self.remove_replaced_image)
         monkeypatch.setattr(pull, "get_db_port", lambda: 5432 if db_running else None)
         monkeypatch.setattr(pull, "start_services", self.start_services)
+        monkeypatch.setattr(pull, "install_claude_code", self.install_claude_code)
+        monkeypatch.setattr(pull, "get_native_arch", lambda: native_arch)
 
     def digests(self, image: str) -> set[str]:
         return set() if image in self.built_here else {"sha256:pulled"}
@@ -60,6 +67,12 @@ class FakeDocker:
         assert arch == "arm64"
         if not self.pull(f"dylankiss/odoo-dev:{version.name}"):
             raise Exit(1)
+
+    def install_claude_code(self, image: str, *, arch: str, version: str | None = None) -> tuple[str, bool]:
+        self.claude_code_installs.append((image, arch, version))
+        if isinstance(self.claude_code, ClaudeCodeInstallError):
+            raise self.claude_code
+        return self.claude_code
 
     def remove_replaced_image(self, image: str, previous_id: str | None) -> None:
         self.removed.append((image, previous_id))
@@ -145,3 +158,35 @@ def test_pull_fails_when_an_image_does(monkeypatch: pytest.MonkeyPatch) -> None:
     assert result.exit_code == 1
     assert "manifest unknown" in result.output
     assert "Pulling dylankiss/odoo-dev:19.0, pgvector/pgvector:pg18 failed" in result.output
+
+
+def test_pull_installs_the_latest_claude_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    docker = FakeDocker(monkeypatch, odoo_tags="19.0\n17.0\n", claude_code=("2.1.401", True))
+
+    result = CliRunner().invoke(app, ["dev", "pull"])
+
+    assert result.exit_code == 0, result.output
+    # In the image of a version you have, after pulling it.
+    assert docker.claude_code_installs == [("dylankiss/odoo-dev:19.0", "arm64", None)]
+    assert "Updated: Claude Code 2.1.401" in result.output
+    assert "Pulled the newer builds" in result.output
+
+
+def test_pull_needs_an_odoo_image_to_install_claude_code(monkeypatch: pytest.MonkeyPatch) -> None:
+    docker = FakeDocker(monkeypatch, native_arch="amd64")
+
+    result = CliRunner().invoke(app, ["dev", "pull"])
+
+    assert result.exit_code == 0, result.output
+    assert docker.claude_code_installs == []
+    assert "Skipping Claude Code" in result.output
+
+
+def test_pull_fails_when_installing_claude_code_does(monkeypatch: pytest.MonkeyPatch) -> None:
+    FakeDocker(monkeypatch, odoo_tags="19.0\n", claude_code=ClaudeCodeInstallError("Could not resolve host: claude.ai"))
+
+    result = CliRunner().invoke(app, ["dev", "pull"])
+
+    assert result.exit_code == 1
+    assert "Could not resolve host: claude.ai" in result.output
+    assert "Pulling Claude Code failed" in result.output
