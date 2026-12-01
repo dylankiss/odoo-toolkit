@@ -6,7 +6,7 @@ from typer import Exit, Typer
 from odoo_toolkit.common import TransientProgress, console, print_command_title, print_error, print_success
 from odoo_toolkit.versions import get_versions
 
-from .claude_code import ClaudeCodeInstallError, install_claude_code
+from .claude_code import ClaudeCodeInstallError, install_claude_code, record_check
 from .common import check_docker, ensure_image, get_db_port, get_image_id, remove_replaced_image, start_services
 from .image_check import get_local_digests, get_service_images
 from .images import DOCKER_REPOSITORY, Arch, get_native_arch
@@ -150,6 +150,7 @@ def pull_claude_code(odoo_images: list[tuple[str, Arch]]) -> tuple[list[str], li
     except ClaudeCodeInstallError as e:
         print_error("Installing [b]Claude Code[/b] failed.", str(e))
         return [], ["Claude Code"]
+    record_check()
     return ([f"Claude Code {version}"] if new else []), []
 
 
