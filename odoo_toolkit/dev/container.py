@@ -12,7 +12,7 @@ from pathlib import Path
 from string import Template
 from typing import Any, Literal, cast
 
-from odoo_toolkit.mv.config import MULTIVERSE_CONFIG_DIR, WORKTREE_SOURCE_DIR, get_devcontainer_claude_mounts
+from odoo_toolkit.mv.config import MULTIVERSE_CONFIG_DIR, WORKTREE_SOURCE_DIR, get_agent_container_config
 
 from .images import DOCKER_REPOSITORY
 from .runtime import (
@@ -86,6 +86,8 @@ class AgentContainerSpec:
     run_options: tuple[str, ...]
     # The `.venv` of your machine, hidden behind an empty one that links to the image's own environment, if there is one.
     venv_dir: Path | None
+    # How long it keeps running once nothing runs in it anymore, in seconds, or `0` to keep it running.
+    idle_stop: int = 0
     # The files the mounts need, written before the container starts. `None` removes one written earlier.
     files: dict[Path, str | None] = field(default_factory=dict[Path, str | None])
 
@@ -118,7 +120,8 @@ def build_agent_container_spec(
     :return: The specification.
     """
     multiverse_dir = version_dir.parent
-    claude_mounts, claude_env, claude_files = _get_claude_config(multiverse_dir, files_dir)
+    config = get_agent_container_config(multiverse_dir)
+    claude_mounts, claude_env, claude_files = _get_claude_config(config.claude_mounts, files_dir)
     protected = [
         Mount("bind", path, path, read_only=True)
         for name in (".devcontainer", ".vscode")
@@ -160,6 +163,7 @@ def build_agent_container_spec(
         env=env,
         run_options=HARDENING,
         venv_dir=venv_dir if has_venv else None,
+        idle_stop=config.idle_stop,
         files=files,
     )
 
@@ -181,12 +185,10 @@ def prepare_agent_container(spec: AgentContainerSpec) -> None:
                 source.touch()
 
 
-def _get_claude_config(
-    multiverse_dir: Path, files_dir: Path
-) -> tuple[list[Mount], dict[str, str], dict[Path, str | None]]:
+def _get_claude_config(names: list[str], files_dir: Path) -> tuple[list[Mount], dict[str, str], dict[Path, str | None]]:
     """Get what the agent container gets of your Claude Code configuration.
 
-    The folders you want in the container (all of them unless `claude_mounts` in `multiverse.toml` says otherwise) are
+    The folders you want in the container (`claude_mounts` in `multiverse.toml`, all of them by default) are
     mounted read-only, and the ones that don't exist are left out, since a bind mount needs something to mount. Your
     plugins aren't mounted in `~/.claude/plugins` of the container, which keeps its own plugins and their data, but as
     a read-only seed Claude Code loads them from.
@@ -194,7 +196,7 @@ def _get_claude_config(
     A read-only managed settings file, which nothing in the container can change, enables the plugins enabled on your
     machine. It's all the container gets of your settings.
 
-    :param multiverse_dir: The multiverse directory.
+    :param names: The folders of your Claude Code configuration you want in the container.
     :param files_dir: Where the managed settings file is written.
     :return: The mounts, the environment variables, and the managed settings file with its content, or `None` to
         remove one written earlier.
@@ -203,7 +205,7 @@ def _get_claude_config(
     mounts: list[Mount] = []
     env: dict[str, str] = {}
     managed_settings: dict[str, Any] = {}
-    for name in get_devcontainer_claude_mounts(multiverse_dir):
+    for name in names:
         source = config_dir / name
         if not source.is_dir():
             continue

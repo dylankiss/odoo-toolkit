@@ -1,6 +1,8 @@
+import json
 import os
 import subprocess
 import time
+from dataclasses import dataclass
 from pathlib import Path
 
 import pytest
@@ -21,19 +23,30 @@ class Executed(Exception):  # noqa: N818
         self.command = command
 
 
+@dataclass
+class FakeContainer:
+    """An agent container Docker has, with what `otk` reads of it."""
+
+    running: bool
+    labels: dict[str, str]
+    image_id: str
+    network_id: str
+
+
 class FakeDocker:
-    """Stand in for Docker, with the agent containers that exist, and whether they run."""
+    """Stand in for Docker, with the agent containers that exist, the network and the build of the image."""
 
     def __init__(
         self,
         monkeypatch: pytest.MonkeyPatch,
         *,
-        containers: dict[str, bool] | None = None,
         terminal: bool = False,
         install_fails: bool = False,
         installed: bool = False,
     ) -> None:
-        self.containers = dict(containers or {})
+        self.containers: dict[str, FakeContainer] = {}
+        self.network_id = "network-1"
+        self.image_id = "sha256:build-1"
         self.install_fails = install_fails
         # Whether the volume has a Claude Code already.
         self.installed = installed
@@ -78,18 +91,38 @@ class FakeDocker:
     def runs(self) -> list[list[str]]:
         return [cmd for cmd in self.commands if cmd[:2] == ["docker", "run"]]
 
+    def removals(self) -> list[list[str]]:
+        return [cmd for cmd in self.commands if cmd[:2] == ["docker", "rm"] or cmd[:3] == ["docker", "image", "rm"]]
+
     def run(self, cmd: list[str], **_: object) -> subprocess.CompletedProcess[str]:
         self.commands.append(cmd)
-        match cmd[:2]:
-            case ["docker", "inspect"]:
+        match cmd[:3]:
+            case ["docker", "container", "inspect"]:
                 name = cmd[-1]
-                if name not in self.containers:
-                    return subprocess.CompletedProcess(cmd, 1, "", f"Error: No such object: {name}")
-                return subprocess.CompletedProcess(cmd, 0, f"{str(self.containers[name]).lower()}\n", "")
-            case ["docker", "run"]:
-                self.containers[cmd[cmd.index("--name") + 1]] = True
-            case ["docker", "start"]:
-                self.containers[cmd[-1]] = True
+                if not (container := self.containers.get(name)):
+                    return subprocess.CompletedProcess(cmd, 1, "", f"Error: No such container: {name}")
+                info = {
+                    "State": {"Running": container.running},
+                    "Config": {"Labels": container.labels},
+                    "Image": container.image_id,
+                    "NetworkSettings": {"Networks": {"otk-dev": {"NetworkID": container.network_id}}},
+                }
+                assert option(cmd, "--format") == ["{{json .}}"]
+                return subprocess.CompletedProcess(cmd, 0, json.dumps(info), "")
+            case ["docker", "network", "inspect"]:
+                return subprocess.CompletedProcess(cmd, 0, f"{self.network_id}\n", "")
+            case ["docker", "image", "inspect"]:
+                return subprocess.CompletedProcess(cmd, 0, f"{self.image_id}\n", "")
+            case ["docker", "run", *_]:
+                labels = dict(label.split("=", 1) for label in option(cmd, "--label"))
+                container = FakeContainer(
+                    running=True, labels=labels, image_id=self.image_id, network_id=self.network_id
+                )
+                self.containers[cmd[cmd.index("--name") + 1]] = container
+            case ["docker", "start", name]:
+                self.containers[name].running = True
+            case ["docker", "rm", name]:
+                del self.containers[name]
             case _:
                 pass
         return subprocess.CompletedProcess(cmd, 0, "", "")
@@ -191,11 +224,15 @@ def test_the_sessions_of_a_version_share_its_agent_container(
 ) -> None:
     version_dir = make_version_dir(tmp_path / "mv")
     (tmp_path / "mv" / ".worktree-source").mkdir()
-    docker = FakeDocker(monkeypatch, containers={"otk-19.0-agent": running})
+    docker = FakeDocker(monkeypatch)
+    run_claude(monkeypatch, version_dir)
+    docker.containers["otk-19.0-agent"].running = running
+    docker.commands.clear()
 
     _, executed = run_claude(monkeypatch, version_dir)
 
     assert not docker.runs()
+    assert not docker.removals()
     assert [cmd for cmd in docker.commands if cmd[:2] == ["docker", "start"]] == started
     assert executed
     assert executed[executed.index("--workdir") + 2] == "otk-19.0-agent"
@@ -212,7 +249,7 @@ def test_a_second_session_starting_at_the_same_time_uses_the_same_container(
     def run(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
         if cmd[:2] == ["docker", "run"]:
             # The other session created it first.
-            docker.containers["otk-19.0-agent"] = True
+            real_run(cmd, **kwargs)
             return subprocess.CompletedProcess(cmd, 125, "", 'Conflict. The container name "/otk-19.0-agent" is in use')
         return real_run(cmd, **kwargs)
 
@@ -393,3 +430,181 @@ def test_claude_fails_when_it_cannot_install_claude_code(monkeypatch: pytest.Mon
     assert not executed
     assert "Could not resolve host" in result.output
     assert not docker.runs()
+
+
+def idle_stop_of(create: list[str]) -> str:
+    """Get how long, in seconds, the idle watcher of a created agent container lets it run with nothing in it."""
+    main = create[-1]
+    assert "idle_watcher.py" in main
+    return main.rsplit(" ", 1)[-1]
+
+
+@pytest.mark.parametrize(
+    ("config", "idle_stop"),
+    [
+        ("", "900"),
+        ('[agent_container]\nidle_stop = "5m"\n', "300"),
+        ('[agent_container]\nidle_stop = "1h30m"\n', "5400"),
+        ("[agent_container]\nidle_stop = 0\n", "0"),
+    ],
+)
+def test_the_idle_watcher_is_the_main_process_of_the_agent_container(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path, config: str, idle_stop: str
+) -> None:
+    multiverse_dir = make_multiverse(tmp_path, "19.0")
+    (multiverse_dir / "multiverse.toml").write_text(config)
+    docker = FakeDocker(monkeypatch)
+
+    result, _ = run_claude(monkeypatch, multiverse_dir / "19.0")
+
+    [create] = docker.runs()
+    assert idle_stop_of(create) == idle_stop
+    assert "⚠" not in result.output
+    # It's read-only, outside the multiverse.
+    watcher = tmp_path / "xdg-state" / "odoo-toolkit" / "agent" / "19.0" / "idle_watcher.py"
+    assert f"source={watcher},target=/opt/otk/idle_watcher.py,type=bind,readonly" in option(create, "--mount")
+    assert "def check_idle" in watcher.read_text()
+
+
+def test_an_invalid_idle_stop_falls_back_to_the_default(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    multiverse_dir = make_multiverse(tmp_path, "19.0")
+    (multiverse_dir / "multiverse.toml").write_text('[agent_container]\nidle_stop = "soon"\n')
+    docker = FakeDocker(monkeypatch)
+
+    result, _ = run_claude(monkeypatch, multiverse_dir / "19.0")
+
+    [create] = docker.runs()
+    assert idle_stop_of(create) == "900"
+    assert "idle_stop" in result.output
+
+
+def test_a_devcontainer_table_is_still_read_with_a_warning(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    (tmp_path / "claude" / "skills").mkdir(parents=True)
+    (tmp_path / "claude" / "agents").mkdir()
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
+    multiverse_dir = make_multiverse(tmp_path, "19.0")
+    (multiverse_dir / "multiverse.toml").write_text(
+        '[devcontainer]\nclaude_mounts = ["skills"]\nextensions = ["odoo.odoo"]\n'
+        '[devcontainer.settings]\n"editor.tabSize" = 2\n'
+    )
+    docker = FakeDocker(monkeypatch)
+
+    result, executed = run_claude(monkeypatch, multiverse_dir / "19.0")
+
+    assert executed, result.output
+    [create] = docker.runs()
+    mounts = option(create, "--mount")
+    assert f"source={tmp_path / 'claude' / 'skills'},target=/home/odoo/.claude/skills,type=bind,readonly" in mounts
+    assert not [mount for mount in mounts if "agents" in mount]
+    output = " ".join(result.output.split())
+    assert "Rename [devcontainer] to [agent_container]" in output
+    assert "extensions and settings" in output
+
+
+def test_an_agent_container_table_wins_over_a_devcontainer_table(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    multiverse_dir = make_multiverse(tmp_path, "19.0")
+    (multiverse_dir / "multiverse.toml").write_text(
+        '[agent_container]\nidle_stop = "5m"\n[devcontainer]\nidle_stop = "1h"\n'
+    )
+    docker = FakeDocker(monkeypatch)
+
+    result, executed = run_claude(monkeypatch, multiverse_dir / "19.0")
+
+    assert executed, result.output
+    [create] = docker.runs()
+    assert idle_stop_of(create) == "300"
+    assert "[devcontainer] in" in result.output
+    assert "is ignored, since there is an [agent_container] table" in " ".join(result.output.split())
+
+
+def test_an_agent_container_docker_describes_unreadably_is_created_again(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    multiverse_dir = make_multiverse(tmp_path, "19.0")
+    docker = FakeDocker(monkeypatch)
+    run = docker.run
+
+    def run_with_unreadable_inspect(cmd: list[str], **kwargs: object) -> subprocess.CompletedProcess[str]:
+        if cmd[:3] == ["docker", "container", "inspect"]:
+            docker.commands.append(cmd)
+            return subprocess.CompletedProcess(cmd, 0, "{}", "")
+        return run(cmd, **kwargs)
+
+    monkeypatch.setattr(claude.subprocess, "run", run_with_unreadable_inspect)
+
+    result, executed = run_claude(monkeypatch, multiverse_dir / "19.0")
+
+    assert executed, result.output
+    assert len(docker.runs()) == 1
+
+
+def make_stopped_agent_container(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> tuple[Path, FakeDocker]:
+    """Lay out a multiverse whose agent container of 19.0 was created, and stopped since."""
+    multiverse_dir = make_multiverse(tmp_path, "19.0")
+    docker = FakeDocker(monkeypatch)
+    run_claude(monkeypatch, multiverse_dir / "19.0")
+    docker.containers["otk-19.0-agent"].running = False
+    docker.commands.clear()
+    return multiverse_dir, docker
+
+
+def test_a_stopped_agent_container_with_a_changed_specification_is_recreated(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    multiverse_dir, docker = make_stopped_agent_container(monkeypatch, tmp_path)
+    (multiverse_dir / "multiverse.toml").write_text('[agent_container]\nidle_stop = "5m"\n')
+
+    result, executed = run_claude(monkeypatch, multiverse_dir / "19.0")
+
+    assert executed, result.output
+    assert docker.removals() == [["docker", "rm", "otk-19.0-agent"]]
+    [create] = docker.runs()
+    assert idle_stop_of(create) == "300"
+
+
+def test_a_stopped_agent_container_on_a_replaced_network_is_recreated(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    multiverse_dir, docker = make_stopped_agent_container(monkeypatch, tmp_path)
+    # Like after `otk dev stop --all`.
+    docker.network_id = "network-2"
+
+    result, executed = run_claude(monkeypatch, multiverse_dir / "19.0")
+
+    assert executed, result.output
+    assert docker.removals() == [["docker", "rm", "otk-19.0-agent"]]
+    assert docker.containers["otk-19.0-agent"].network_id == "network-2"
+
+
+def test_a_stopped_agent_container_from_an_earlier_build_is_recreated_and_the_build_removed(
+    monkeypatch: pytest.MonkeyPatch, tmp_path: Path
+) -> None:
+    multiverse_dir, docker = make_stopped_agent_container(monkeypatch, tmp_path)
+    # Like after `otk dev pull`.
+    docker.image_id = "sha256:build-2"
+
+    result, executed = run_claude(monkeypatch, multiverse_dir / "19.0")
+
+    assert executed, result.output
+    # The earlier build only took space, since only the container kept it.
+    assert docker.removals() == [["docker", "rm", "otk-19.0-agent"], ["docker", "image", "rm", "sha256:build-1"]]
+    assert docker.containers["otk-19.0-agent"].image_id == "sha256:build-2"
+
+
+def test_a_running_agent_container_is_never_recreated(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    multiverse_dir, docker = make_stopped_agent_container(monkeypatch, tmp_path)
+    docker.containers["otk-19.0-agent"].running = True
+    docker.image_id = "sha256:build-2"
+    (multiverse_dir / "multiverse.toml").write_text('[agent_container]\nidle_stop = "5m"\n')
+
+    result, executed = run_claude(monkeypatch, multiverse_dir / "19.0")
+
+    assert executed, result.output
+    assert not docker.removals()
+    assert not docker.runs()
+    # You're told why your change isn't there yet, and when it will be.
+    output = " ".join(result.output.split())
+    assert "otk-19.0-agent" in output
+    assert "recreated once nothing runs in it anymore" in output
