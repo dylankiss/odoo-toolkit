@@ -29,6 +29,8 @@ from odoo_toolkit.git_cli import Git, GitError
 
 CONFIG_FILE = "multiverse.toml"
 WORKTREE_SOURCE_DIR = ".worktree-source"
+# The configuration files `otk mv setup` copies or writes into a multiverse, shipped with odoo-toolkit.
+MULTIVERSE_CONFIG_DIR = Path(__file__).parent.parent / "multiverse_config"
 # The URL to clone a repository from, given its GitHub owner and name.
 GIT_URL = "git@github.com:{owner}/{repo}.git"
 # Matches an Odoo version, like `19.0`, `saas-19.2` or `master`.

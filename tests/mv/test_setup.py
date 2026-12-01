@@ -7,7 +7,7 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from odoo_toolkit.dev import allowed_domains
+from odoo_toolkit.dev import allowed_domains, container, runtime
 from odoo_toolkit.git_cli import Git
 from odoo_toolkit.main import app
 from odoo_toolkit.mv import clone as mv_clone
@@ -570,7 +570,7 @@ def test_write_devcontainer_config_mounts_your_claude_folders_read_only(
     mv_configure.write_devcontainer_config(version_dir, reset=False)
 
     mounts = json.loads((version_dir / ".devcontainer" / "devcontainer.json").read_text())["mounts"]
-    assert f"source={claude_dir / 'skills'},target={mv_configure.CLAUDE_DIR}/skills,type=bind,readonly" in mounts
+    assert f"source={claude_dir / 'skills'},target={runtime.CLAUDE_DIR}/skills,type=bind,readonly" in mounts
     assert not [mount for mount in mounts if "plugins" in mount or "projects" in mount]
 
 
@@ -615,14 +615,14 @@ def test_write_devcontainer_config_enables_your_plugins_from_a_read_only_seed(
     mv_configure.write_devcontainer_config(version_dir, reset=False)
 
     config = json.loads((devcontainer_dir / "devcontainer.json").read_text())
-    seed = mv_configure.CLAUDE_PLUGIN_SEED_DIR
+    seed = container.CLAUDE_PLUGIN_SEED_DIR
     # The plugins are a read-only seed of Claude Code, not the plugins folder it writes in.
     assert f"source={claude_dir / 'plugins'},target={seed},type=bind,readonly" in config["mounts"]
     assert config["containerEnv"]["CLAUDE_CODE_PLUGIN_SEED_DIR"] == seed
     # Only the plugins you enabled are enabled, and nothing else of your settings gets in.
     managed = devcontainer_dir / "managed-settings.json"
     assert json.loads(managed.read_text()) == {"enabledPlugins": {"on@market": True}}
-    managed_mount = f"source={managed},target={mv_configure.CLAUDE_MANAGED_SETTINGS},type=bind,readonly"
+    managed_mount = f"source={managed},target={container.CLAUDE_MANAGED_SETTINGS},type=bind,readonly"
     assert managed_mount in config["mounts"]
 
     # Opting out removes all of it, including a file written earlier.
