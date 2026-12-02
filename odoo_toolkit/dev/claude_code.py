@@ -131,6 +131,23 @@ def install_claude_code(image: str, *, arch: Arch, version: str | None = None) -
     return new_version, new_version not in installed
 
 
+def get_claude_code_path(version: str) -> str:
+    """Get the path of a version of Claude Code in an agent container, like `/opt/claude-code/versions/2.1.333`."""
+    return f"{CLAUDE_CODE_VERSIONS_DIR}/{version}"
+
+
+def has_claude_code_version(container: str, version: str) -> bool:
+    """Check whether the volume has a version of Claude Code, through a running agent container, which is quick.
+
+    :param container: The name of the running agent container.
+    :param version: The version, like `2.1.333`.
+    """
+    result = subprocess.run(
+        ["docker", "exec", container, "test", "-x", get_claude_code_path(version)], capture_output=True, check=False
+    )
+    return not result.returncode
+
+
 def has_claude_code(image: str, *, arch: Arch) -> bool:
     """Check whether the volume has a latest Claude Code, the one the agent containers run.
 
