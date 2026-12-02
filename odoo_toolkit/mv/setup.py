@@ -19,6 +19,7 @@ from odoo_toolkit.common import (
     print_warning,
 )
 from odoo_toolkit.git_cli import Git, GitError
+from odoo_toolkit.multiverse_dirs import WORKTREE_SOURCE_DIR, get_current_dir
 from odoo_toolkit.versions import get_versions
 
 from .config import (
@@ -26,12 +27,10 @@ from .config import (
     DEFAULT_REPOS,
     ODOO_COM,
     VERSION_PATTERN,
-    WORKTREE_SOURCE_DIR,
     ConfigError,
     RepoKind,
     RepoSpec,
     get_configured_repos,
-    get_current_dir,
     get_runs_on,
     load_config,
     resolve_repo,

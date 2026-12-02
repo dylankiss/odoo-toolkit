@@ -26,9 +26,9 @@ from typer import Exit
 
 from odoo_toolkit.common import HTTP_HEADERS, print_error, print_warning
 from odoo_toolkit.git_cli import Git, GitError
+from odoo_toolkit.multiverse_dirs import WORKTREE_SOURCE_DIR, get_current_dir
 
 CONFIG_FILE = "multiverse.toml"
-WORKTREE_SOURCE_DIR = ".worktree-source"
 # The configuration files `otk mv setup` copies or writes into a multiverse, shipped with odoo-toolkit.
 MULTIVERSE_CONFIG_DIR = Path(__file__).parent.parent / "multiverse_config"
 # The URL to clone a repository from, given its GitHub owner and name.
@@ -425,25 +425,6 @@ def detect_runs_on(repo_dir: Path, branch: str | None) -> str | None:
             version = match.group(1).replace("~", "-")
             versions[version] = versions.get(version, 0) + 1
     return max(versions, key=lambda version: versions[version]) if versions else None
-
-
-def get_current_dir() -> Path:
-    """Get the current directory as you see it in your terminal, without resolving links.
-
-    Inside a linked repository, like `19.0/upgrade`, that's still inside the version directory, while the operating
-    system only knows the directory the link points to.
-    """
-    logical = os.environ.get("PWD")
-    if logical and Path(logical).is_absolute() and Path(logical).exists() and Path(logical).samefile(Path.cwd()):
-        return Path(logical)
-    return Path.cwd()
-
-
-def find_multiverse_dir(start: Path) -> Path | None:
-    """Find the multiverse directory containing a path, recognized by its `.worktree-source` directory."""
-    # Not `resolve()`, which would follow links out of the version directory.
-    start = Path(os.path.abspath(start.expanduser()))  # noqa: PTH100
-    return next((d for d in (start, *start.parents) if (d / WORKTREE_SOURCE_DIR).is_dir()), None)
 
 
 def require_version_dir() -> Path:

@@ -6,8 +6,9 @@ shared by every Claude session of that version. Claude Code comes read-only from
 
 import hashlib
 import json
+import re
 import shlex
-from collections.abc import Mapping
+from collections.abc import Collection, Mapping
 from dataclasses import replace
 from itertools import pairwise
 from pathlib import Path
@@ -30,6 +31,11 @@ IDLE_WATCHER = Path(__file__).parent / "agent_files" / "idle_watcher.py"
 IDLE_WATCHER_TARGET = "/opt/otk/idle_watcher.py"
 # What a terminal tells the programs in it about itself, like how many colors it shows.
 TERMINAL_ENV = ("TERM", "COLORTERM")
+# What the Claude Code extension of Visual Studio Code tells Claude, like how to reach the editor for the selection.
+EXTENSION_ENV_PREFIXES = ("CLAUDE_CODE_", "CLAUDE_AGENT_")
+EXTENSION_ENV = ("MCP_CONNECTION_NONBLOCKING",)
+# What of it stays out: your login, and what chooses another provider, whose login stays on your machine as well.
+EXTENSION_CREDENTIALS_PATTERN = re.compile(r"TOKEN|KEY|SECRET|PASSWORD|AUTH|CREDENTIAL|^CLAUDE_CODE_USE_")
 
 
 def get_agent_container_name(version: str) -> str:
@@ -94,7 +100,15 @@ def get_spec_hash(run_command: list[str]) -> str:
 
 
 def build_claude_command(
-    version: str, *, work_dir: Path, args: list[str], tty: bool, env: Mapping[str, str] | None = None
+    version: str,
+    *,
+    work_dir: Path,
+    args: list[str],
+    tty: bool,
+    env: Mapping[str, str] | None = None,
+    extension: bool = False,
+    container_env: Collection[str] = (),
+    claude_code: str = CLAUDE_CODE_COMMAND,
 ) -> list[str]:
     """Build the `docker exec` command that runs Claude Code in the agent container of a version.
 
@@ -102,10 +116,25 @@ def build_claude_command(
     :param work_dir: The folder to run it in, the one you're in.
     :param args: The arguments for Claude Code.
     :param tty: Whether it runs in a terminal.
-    :param env: Your environment, for what a terminal passes on, like its colors.
+    :param env: Your environment, for what a terminal or the extension passes on.
+    :param extension: Whether the Claude Code extension runs it, which passes on what it tells Claude in the
+        environment. By name only, so `docker exec` takes the values from its own environment, and they stay out of
+        the command line. Your credentials stay out.
+    :param container_env: The variables the agent container sets itself, which the extension doesn't change, like
+        the ones that keep Claude from reaching other hosts.
+    :param claude_code: The Claude Code to run in the container, the latest one by default.
     :return: The command.
     """
     run = ["docker", "exec", "--interactive", *(["--tty"] if tty else []), "--workdir", str(work_dir)]
     if tty and env:
         run += [arg for name in TERMINAL_ENV if env.get(name) for arg in ("--env", f"{name}={env[name]}")]
-    return [*run, get_agent_container_name(version), CLAUDE_CODE_COMMAND, *args]
+    if extension and env:
+        names = sorted(
+            name
+            for name in env
+            if (name.startswith(EXTENSION_ENV_PREFIXES) or name in EXTENSION_ENV)
+            and name not in {*container_env, *CLAUDE_CODE_ENV}
+            and not EXTENSION_CREDENTIALS_PATTERN.search(name)
+        )
+        run += [arg for name in names for arg in ("--env", name)]
+    return [*run, get_agent_container_name(version), claude_code, *args]
