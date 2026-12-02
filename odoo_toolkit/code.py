@@ -1,7 +1,6 @@
 import shutil
 import subprocess
 from typing import Annotated
-from urllib.parse import quote
 
 from typer import Argument, Exit, Option
 
@@ -24,17 +23,12 @@ def code(
             "table of `multiverse.toml`. A profile that doesn't exist yet is created empty.",
         ),
     ] = None,
-    local: Annotated[
-        bool,
-        Option("--local", help="Open it on your machine, even if it has a dev container."),
-    ] = False,
 ) -> None:
     """Open :keyboard: an Odoo Multiverse version directory in Visual Studio Code.
 
     Run this command anywhere inside your multiverse, and it opens the version directory you are in, or the one you
-    name. If it has a dev container (see `otk mv setup --devcontainer`), it opens in it, so the window and any AI agent
-    in it only see your multiverse. With a profile, the window always has your extensions and settings for Odoo,
-    without having to associate every version directory with it in Visual Studio Code.\n
+    name. With a profile, the window always has your extensions and settings for Odoo, without having to associate
+    every version directory with it in Visual Studio Code.\n
     \n
     It needs the `code` command: run *Shell Command: Install 'code' command in PATH* in Visual Studio Code.
     """
@@ -57,9 +51,4 @@ def code(
         version_dir = require_version_dir()
 
     profile = profile or get_code_profile(version_dir.parent)
-    target = [str(version_dir)]
-    if not local and (version_dir / ".devcontainer" / "devcontainer.json").is_file():
-        # A dev container is addressed by the hex of its folder on your machine, and the folder it opens inside it.
-        host_path = str(version_dir).encode().hex()
-        target = ["--folder-uri", f"vscode-remote://dev-container+{host_path}{quote(str(version_dir))}"]
-    subprocess.run([code_command, *(["--profile", profile] if profile else []), *target], check=False)
+    subprocess.run([code_command, *(["--profile", profile] if profile else []), str(version_dir)], check=False)

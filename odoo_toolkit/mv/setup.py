@@ -44,16 +44,16 @@ if TYPE_CHECKING:
 from .clone import clone_bare_repo, clone_repo, write_commit_graph
 from .configure import (
     COMPAT_REQUIREMENTS_FILE,
+    DEVCONTAINER_DIR,
     IMAGE_REQUIREMENTS_DIR,
     VERSION_REQUIREMENTS,
     configure_language_server,
     link_repos,
     link_skills,
     place_pinned_repo,
-    print_devcontainer_notes,
+    remove_devcontainer_config,
     setup_js_tooling,
     setup_python_env,
-    write_devcontainer_config,
     write_root_config,
     write_ruff_config,
     write_vscode_config,
@@ -93,8 +93,9 @@ def setup(
         bool,
         Option(
             "--update-config",
-            help="Overwrite the configuration files of every version, like the Visual Studio Code and dev container "
-            "ones, to get the latest from the toolkit. The Python virtual environments are kept.",
+            help="Overwrite the configuration files of every version, like the Visual Studio Code ones, to get the "
+            "latest from the toolkit, and remove the dev container configuration it wrote before 6.0.0. The Python "
+            "virtual environments are kept.",
         ),
     ] = False,
     reset_config: Annotated[
@@ -109,15 +110,6 @@ def setup(
         bool,
         Option("--vscode/--no-vscode", help="Write the Visual Studio Code configuration in each version directory."),
     ] = True,
-    devcontainer: Annotated[
-        bool | None,
-        Option(
-            "--devcontainer/--no-devcontainer",
-            help="Write a dev container configuration in each version directory, to open it in Visual Studio Code in a "
-            "container that only sees your multiverse, for example to keep AI agents away from the rest of your "
-            "machine. Versions that already have one keep it up to date, unless you pass `--no-devcontainer`.",
-        ),
-    ] = None,
     vscode_wrapper: Annotated[
         bool | None,
         Option(
@@ -141,7 +133,7 @@ def setup(
         Option(
             "--full-history",
             help="Download the file contents of the whole history of the versioned repositories, so `git blame` works "
-            "offline, like in a dev container. It needs several gigabytes more disk space and time than the default "
+            "offline, like in the agent container. It needs several gigabytes more disk space and time than the default "
             "partial clones. Repositories that are partial already are completed, which only downloads what they miss with Git "
             "2.49 or newer, and everything again with older versions.",
         ),
@@ -157,10 +149,6 @@ def setup(
     - the pinned repositories that run on this version (like `odoofin`), linked from the multiverse directory,\n
     - a Python virtual environment with the same Python version as Runbot and the version's dependencies,\n
     - the JavaScript tooling, and the Visual Studio Code configuration, where `F5` runs Odoo with the debugger.\n
-    \n
-    With `--devcontainer`, every version also gets a [dev container](https://containers.dev) configuration. Opening a
-    version in it only gives Visual Studio Code, and any AI agent in it, access to your multiverse directory: not your
-    SSH keys, Git credentials or the rest of your files.\n
     \n
     > Make sure you have set up your **GitHub SSH key**, and installed [`uv`](https://docs.astral.sh/uv/) and `npm`.\n
     \n
@@ -232,13 +220,10 @@ def setup(
         reset_config=reset_config,
         overwrite_config=overwrite_config,
         vscode=vscode,
-        devcontainer=devcontainer,
     )
     for branch, results in version_results.items():
         console.print(f"[b]{branch}[/b]")
         print_result_table(results)
-    if any(result.name == "devcontainer" for results in version_results.values() for result in results):
-        print_devcontainer_notes()
 
     all_results = [
         *clone_results,
@@ -479,7 +464,6 @@ def _configure_versions(
     reset_config: bool,
     overwrite_config: bool,
     vscode: bool,
-    devcontainer: bool | None,
 ) -> dict[str, list[RepoResult]]:
     """Configure every version directory in parallel.
 
@@ -489,15 +473,9 @@ def _configure_versions(
     :param reset_config: Whether to recreate the Python environments.
     :param overwrite_config: Whether to overwrite the configuration files.
     :param vscode: Whether to write the Visual Studio Code configuration.
-    :param devcontainer: Whether to write the dev container configuration, or None for the versions that have one.
     :return: The results per version.
     """
     versions = get_versions()
-
-    def has_devcontainer(branch: str) -> bool:
-        if devcontainer is not None:
-            return devcontainer
-        return (multiverse_dir / branch / ".devcontainer" / "devcontainer.json").is_file()
 
     def configure(branch: str, task: TaskID) -> list[RepoResult]:
         version_dir = multiverse_dir / branch
@@ -530,10 +508,8 @@ def _configure_versions(
             steps.append(
                 ("vscode", lambda: write_vscode_config(version_dir, reset=overwrite_config)),
             )
-        if has_devcontainer(branch):
-            steps.append(
-                ("devcontainer", lambda: write_devcontainer_config(version_dir, reset=overwrite_config)),
-            )
+        if (version_dir / DEVCONTAINER_DIR).is_dir():
+            steps.append(("devcontainer", lambda: remove_devcontainer_config(version_dir, reset=overwrite_config)))
         progress.update(task, total=len(steps))
         results: list[RepoResult] = []
         for name, step in steps:

@@ -22,7 +22,6 @@ from odoo_toolkit.common import TransientProgress, get_state_dir, print_error, p
 from .claude_code import CLAUDE_CODE_DIR, CLAUDE_CODE_LATEST, CLAUDE_CODE_VOLUME
 from .common import get_image_id, get_network_id
 from .container import (
-    AGENT_INSTRUCTIONS_TEMPLATE,
     AgentContainerSpec,
     Mount,
     build_agent_container_spec,
@@ -65,9 +64,7 @@ def build_agent_spec(version_dir: Path) -> AgentContainerSpec:
     The idle watcher is written next to its other files, outside the multiverse, and mounted read-only.
     """
     files_dir = get_agent_files_dir(version_dir.name)
-    spec = build_agent_container_spec(
-        version_dir, files_dir=files_dir, instructions_template=AGENT_INSTRUCTIONS_TEMPLATE
-    )
+    spec = build_agent_container_spec(version_dir, files_dir=files_dir)
     watcher = files_dir / IDLE_WATCHER.name
     return replace(
         spec,

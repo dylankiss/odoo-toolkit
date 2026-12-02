@@ -1,3 +1,4 @@
+import json
 from pathlib import Path
 
 import pytest
@@ -147,3 +148,55 @@ def test_the_agent_container_cannot_change_your_claude_configuration(
     assert all(mount.read_only for mount in claude_mounts)
     # Claude Code's own folder is a volume of the container, so your login and conversations stay out.
     assert Mount("volume", "otk-claude", "/home/odoo/.claude") in spec.mounts
+
+
+def test_the_agent_container_gets_none_of_your_claude_configuration_when_you_opt_out(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    claude_dir = tmp_path / "claude"
+    (claude_dir / "plugins").mkdir(parents=True)
+    (claude_dir / "settings.json").write_text('{"enabledPlugins": {"on@market": true}}')
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+    version_dir = make_version_dir(tmp_path / "mv")
+    files_dir = tmp_path / "files"
+    prepare_agent_container(build_agent_container_spec(version_dir, files_dir=files_dir))
+    assert (files_dir / "managed-settings.json").is_file()
+
+    (tmp_path / "mv" / "multiverse.toml").write_text("[agent_container]\nclaude_mounts = []\n")
+    spec = build_agent_container_spec(version_dir, files_dir=files_dir)
+    prepare_agent_container(spec)
+
+    # Opting out removes all of it, including the managed settings written earlier.
+    assert not (files_dir / "managed-settings.json").exists()
+    assert "CLAUDE_CODE_PLUGIN_SEED_DIR" not in spec.env
+    assert not [
+        mount for mount in spec.mounts if str(claude_dir) in str(mount.source) or "managed" in str(mount.target)
+    ]
+
+
+@pytest.mark.parametrize(
+    ("settings", "enabled"),
+    [
+        (None, None),
+        ("{broken", None),
+        ('{"enabledPlugins": ["a@b"]}', None),
+        ('{"enabledPlugins": {"a@b": true, "c@d": false, "e@f": "yes"}}', {"a@b": True}),
+    ],
+)
+def test_the_agent_container_enables_only_the_plugins_it_can_read(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings: str | None, enabled: dict[str, bool] | None
+) -> None:
+    claude_dir = tmp_path / "claude"
+    (claude_dir / "plugins").mkdir(parents=True)
+    if settings is not None:
+        (claude_dir / "settings.json").write_text(settings)
+    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
+    files_dir = tmp_path / "files"
+
+    prepare_agent_container(build_agent_container_spec(make_version_dir(tmp_path / "mv"), files_dir=files_dir))
+
+    managed = files_dir / "managed-settings.json"
+    # Settings that are missing, broken or of another shape enable nothing, and a plugin is only enabled by `true`.
+    assert (json.loads(managed.read_text()) if managed.exists() else None) == (
+        {"enabledPlugins": enabled} if enabled else None
+    )

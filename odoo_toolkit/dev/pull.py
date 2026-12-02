@@ -41,8 +41,8 @@ def pull() -> None:
         console.print(f"Updated: [b]{'[/b], [b]'.join(updated)}[/b]\n")
         if any(image.startswith(f"{DOCKER_REPOSITORY}:") for image in updated):
             console.print(
-                "Restart the Odoo servers that are running, and rebuild your dev containers, to use the new Odoo "
-                "images. Run [b]otk dev clean[/b] later to remove the earlier builds they still use.\n",
+                "Restart the Odoo servers that are running, and stop your agent containers with [b]otk dev stop[/b], "
+                "to use the new Odoo images. Run [b]otk dev clean[/b] later to remove the earlier builds they still use.\n",
             )
     if failed:
         print_error(f"Pulling [b]{'[/b], [b]'.join(failed)}[/b] failed. See above.\n")

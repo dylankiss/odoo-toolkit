@@ -3,7 +3,7 @@ from typing import Annotated
 
 from typer import Argument, Exit, Typer
 
-from odoo_toolkit.common import print_command_title, print_error, print_success, print_warning
+from odoo_toolkit.common import print_command_title, print_error, print_success
 
 from .config import get_linked_repos, require_version_dir
 from .configure import configure_language_server, link_repo, update_scanned_repos
@@ -58,17 +58,9 @@ def unlink(
 
 
 def _update_configs(version_dir: Path) -> None:
-    """Update what depends on the repositories in a version directory: Source Control and the Odoo language server.
-
-    The dev container's configuration can't be changed from inside it, so it's only updated on request.
-    """
+    """Update what depends on the repositories in a version directory: Source Control and the Odoo language server."""
     update_scanned_repos(version_dir)
     # An empty one is what the agent container leaves, so it can't be written there, not a configuration.
     odools_file = version_dir / "odools.toml"
     if odools_file.is_file() and odools_file.stat().st_size:
         configure_language_server(version_dir)
-    if (version_dir / ".devcontainer" / "devcontainer.json").is_file():
-        print_warning(
-            "The dev container still has the repositories it had. Update it with [b]otk mv setup --update-config[/b] "
-            "on your machine, and rebuild it.\n",
-        )

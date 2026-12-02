@@ -1,8 +1,8 @@
 # The services shared by every Odoo development server started with `otk dev run`.
 # Odoo itself runs in its own container per run, on this project's network.
 #
-# The dev containers are on an internal network (`dev`) that has no route out. PostgreSQL and Mailpit are on it, and so is
-# the proxy, the only one that also reaches the internet, which only lets the allowed domains through.
+# The agent containers are on an internal network (`dev`) that has no route out. PostgreSQL and Mailpit are on it, and
+# so is the proxy, the only one that also reaches the internet, which only lets the allowed domains through.
 name: otk
 
 services:
@@ -129,7 +129,7 @@ volumes:
 networks:
   default:
     name: otk
-  # PostgreSQL's own network, and the one of the dev containers: neither has a route out.
+  # PostgreSQL's own network, and the one of the agent containers: neither has a route out.
   db:
     name: otk-db
     internal: true
