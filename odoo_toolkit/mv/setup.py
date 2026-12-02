@@ -37,6 +37,7 @@ from .config import (
 )
 from .remotes import fetch_on_demand, get_branch_suffix
 from .repos import Outcome, RepoResult, fetch_branch, print_result_table, remote_has_branch, run_on_repos, run_safely
+from .vscode_wrapper import offer_claude_wrapper
 
 if TYPE_CHECKING:
     from collections.abc import Callable
@@ -117,6 +118,15 @@ def setup(
             "machine. Versions that already have one keep it up to date, unless you pass `--no-devcontainer`.",
         ),
     ] = None,
+    vscode_wrapper: Annotated[
+        bool | None,
+        Option(
+            "--vscode-wrapper/--no-vscode-wrapper",
+            help="Set `otk-claude-wrapper` as the process wrapper of the Claude Code extension in your Visual Studio "
+            "Code user settings, so the extension runs Claude in the agent container in your multiverse. Asks first "
+            "by default. `--no-vscode-wrapper` leaves your settings alone.",
+        ),
+    ] = None,
     branch_suffix: Annotated[
         str | None,
         Option(
@@ -192,6 +202,8 @@ def setup(
         raise Exit(1) from e
     versioned_repos = [repo for repo in repos if repo.kind == RepoKind.VERSIONED]
     overwrite_config = update_config or reset_config
+    if vscode_wrapper is not False:
+        offer_claude_wrapper(ask=vscode_wrapper is None)
     write_root_config(multiverse_dir, reset_config=overwrite_config)
 
     # The suffix is only passed on when given, so the one a repository remembers isn't replaced by the default.
