@@ -39,8 +39,9 @@ HOME = "/home/odoo"
 # The labels marking the containers of this toolkit, with the Odoo version, and what they're for, as values.
 RUN_LABEL = "io.github.dylankiss.odoo-toolkit.version"
 ROLE_LABEL = "io.github.dylankiss.odoo-toolkit.role"
-# What a container is for: running Odoo, a shell, exporting terms with `otk po export`, or AI agents.
-Role = Literal["run", "shell", "export", "agent"]
+# What a container is for: running Odoo, a shell, exporting terms with `otk po export`, AI agents, or publishing a
+# restricted Odoo.
+Role = Literal["run", "shell", "export", "agent", "forward"]
 # The port Odoo listens on when it isn't published, like in an agent container, and the one of the debugger in the container.
 ODOO_PORT = 8069
 DEBUG_PORT = 5678
@@ -186,8 +187,13 @@ def get_container_args(port: int = ODOO_PORT) -> list[str]:
     ]
 
 
-def build_odoo_command(options: RunOptions) -> list[str]:
-    """Build the command that starts Odoo in the container."""
+def build_odoo_command(options: RunOptions, *, debug_listen_port: int = DEBUG_PORT) -> list[str]:
+    """Build the command that starts Odoo in the container.
+
+    :param options: What to run, and how.
+    :param debug_listen_port: The port the debugger listens on in the container.
+    :return: The command.
+    """
     version_dir = options.version_dir
     command = [
         str(version_dir / "odoo" / "odoo-bin"),
@@ -204,7 +210,7 @@ def build_odoo_command(options: RunOptions) -> list[str]:
         # Only say the debugger is ready once it listens, since Visual Studio Code attaches right away.
         launcher = (
             "import debugpy, runpy, sys; "
-            f"debugpy.listen(('0.0.0.0', {DEBUG_PORT})); "
+            f"debugpy.listen(('0.0.0.0', {debug_listen_port})); "
             f"print('{DEBUGGER_READY} on port {options.debug_port}', flush=True); "
             "debugpy.wait_for_client(); "
             "sys.argv = sys.argv[1:]; "
