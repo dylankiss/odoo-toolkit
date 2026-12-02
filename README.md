@@ -351,7 +351,7 @@ idle_stop = "30m"
 
 Before 6.0.0, this table was called `[devcontainer]`, which is still read, with a warning to rename it. Its `extensions` and `settings` are ignored, since the editor runs on your machine.
 
-The Claude Code extension of Visual Studio Code runs Claude in the agent container as well, through `otk-claude-wrapper`, which `odoo-toolkit` installs next to `otk`. Set it as the extension's process wrapper in your Visual Studio Code user settings, the only place the extension reads it from:
+The Claude Code extension of Visual Studio Code runs Claude in the agent container as well, through `otk-claude-wrapper`, which `odoo-toolkit` installs next to `otk`. The extension only reads its process wrapper from your Visual Studio Code user settings. [`otk mv setup`](#otk-mv-setup) asks once whether to set it there, and only writes that one key. When it can't rewrite the file without losing anything, like comments, it prints the line to add yourself instead:
 
 ```json
 "claudeCode.claudeProcessWrapper": "/path/to/otk-claude-wrapper"
@@ -813,6 +813,8 @@ The command will basically do the following:
 
 8. Write the [Visual Studio Code configuration](odoo_toolkit/multiverse_config/.vscode) in each version's `.vscode` directory: recommended extensions, settings using the version's `.venv`, and tasks and debug configurations to run Odoo with [`otk dev run`](#otk-dev-run), where `F5` runs it with the debugger. With `--devcontainer`, also write the [dev container](#dev-container) configuration.
 
+9. Ask whether to set `otk-claude-wrapper` as the process wrapper of the Claude Code extension in your Visual Studio Code user settings (`~/Library/Application Support/Code/User/settings.json` on macOS, `$XDG_CONFIG_HOME/Code/User/settings.json` on Linux, which defaults to `~/.config/Code/User/settings.json`, and `%APPDATA%\Code\User\settings.json` on Windows), so the extension [runs Claude in the agent container](#otk-dev-claude) in your multiverse. It's only asked when Visual Studio Code is set up on your machine and the wrapper isn't set yet, and at the start, before the slow steps above, so you don't have to wait for it. Only that key is written, with the rest of the file kept, its indentation, line endings and permissions, and a linked settings file stays a link. If the file has comments, trailing commas or a key written twice, which rewriting it would lose, or can't be written, the line to add is printed instead, as it is when there's no terminal to ask in. Once that line is in the file, it isn't asked again. `--vscode-wrapper` sets it without asking, and `--no-vscode-wrapper` leaves your settings alone.
+
 After all that is done, your directory structure should look like this with the default repositories selected:
 
 ```
@@ -889,6 +891,7 @@ $ otk mv setup -b 18.0 -b 19.0 -b master -r odoo -r enterprise -r upgrade -r upg
 * `--reset-config`: Recreate the Python virtual environments as well as overwriting the configuration files of every version.
 * `--vscode / --no-vscode`: Write the Visual Studio Code configuration in each version directory.  [default: `vscode`]
 * `--devcontainer / --no-devcontainer`: Write a dev container configuration in each version directory, to open it in Visual Studio Code in a container that only sees your multiverse, for example to keep AI agents away from the rest of your machine. Versions that already have one keep it up to date, unless you pass `--no-devcontainer`.
+* `--vscode-wrapper / --no-vscode-wrapper`: Set `otk-claude-wrapper` as the process wrapper of the Claude Code extension in your Visual Studio Code user settings, so the extension runs Claude in the agent container in your multiverse. Asks first by default. `--no-vscode-wrapper` leaves your settings alone.
 * `--branch-suffix <str>`: The suffix of your own branches on the `dev` remote, like `abcd` for `master-fix-xyz-abcd`. It's remembered for later commands. Defaults to the remembered one, or else the part of your Git email before the `@`.
 * `--full-history`: Download the file contents of the whole history of the versioned repositories, so `git blame` works offline, like in a dev container. It needs several gigabytes more disk space and time than the default partial clones. Repositories that are partial already are completed, which only downloads what they miss with Git 2.49 or newer, and everything again with older versions.
 * `--help`: Show this message and exit.
