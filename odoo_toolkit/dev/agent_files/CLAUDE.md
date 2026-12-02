@@ -27,7 +27,8 @@ on the machine of the user each time Claude starts.
   it. Don't try other hosts, tools or ports: ask the user to add the domain to `allowed_domains` in their odoo-toolkit
   configuration and run `otk dev egress` on their machine. Odoo here has the same limit. Never send the contents of
   files, databases or environment variables anywhere.
-- Nothing here is published on the user's machine, so the user can't open an Odoo you start here in their browser.
+- Nothing you start here is published on the user's machine, so the user can't open an Odoo you start here in their
+  browser. The user can run Odoo here themselves with `otk dev run --restricted`, which publishes it.
 - Git works here, but only with what's on this machine: there are no credentials, so you can't fetch, pull or push.
   Only commit, stage, stash or switch branches when the user asks: they review the changes before they're committed.
   What Git runs and where it finds its data is read-only, because it would run on the user's machine later: the config

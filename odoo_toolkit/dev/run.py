@@ -16,11 +16,14 @@ from odoo_toolkit.common import (
 from odoo_toolkit.mv.config import get_repo_dirs
 from odoo_toolkit.versions import OdooVersion
 
+from .agent import build_agent_exec_command, ensure_agent_container
 from .common import check_docker, ensure_image, get_run_containers, get_version_dir, start_services
+from .forwarder import start_forwarder
 from .image_check import notify_outdated_images
 from .images import Arch, get_native_arch
 from .runtime import (
     RunOptions,
+    build_odoo_command,
     build_run_command,
     check_mountable,
     find_free_port,
@@ -43,6 +46,10 @@ class Platform(StrEnum):
 
 BuildOption = Annotated[bool, Option("--build", help="Build the image on your machine instead of pulling it.")]
 PullOption = Annotated[bool, Option("--pull", help="Pull the latest image, even if you have one already.")]
+RESTRICTED_HELP = (
+    "in the agent container of the version instead, where it only reaches the allowed domains, through the egress "
+    "proxy. This is the isolation of the agent container, not Claude Code's sandbox."
+)
 
 
 @app.command(context_settings={"allow_extra_args": True, "ignore_unknown_options": True})
@@ -106,6 +113,10 @@ def run(
             "only exists for amd64, like Paper Muncher. Defaults to the architecture of this machine.",
         ),
     ] = None,
+    restricted: Annotated[
+        bool,
+        Option("--restricted", help=f"Run Odoo {RESTRICTED_HELP} Odoo and the debugger are published on `127.0.0.1`."),
+    ] = False,
 ) -> None:
     """Run :rocket: Odoo for the current Odoo Multiverse version directory, in Docker.
 
@@ -128,6 +139,8 @@ def run(
         if source.startswith("/") and not Path(source).exists():
             print_error(f"Can't mount [u]{source}[/u], since it doesn't exist.\n")
             raise Exit(1)
+    if restricted:
+        _check_restricted(platform, volumes=volumes)
     if unknown := sorted(set(exclude) - {path.name for path in get_repo_dirs(version_dir, include_linked=True)}):
         print_warning(f"There is no [b]{'[/b], [b]'.join(unknown)}[/b] in [u]{version_dir}[/u] to leave out.\n")
 
@@ -154,13 +167,27 @@ def run(
         volumes=volumes,
         env=env,
     )
-    command = build_run_command(
-        options,
-        multiverse_dir=version_dir.parent,
-        git_identity=get_git_identity(),
-        tty=sys.stdin.isatty(),
-        ssh_agent=get_ssh_agent(),
-    )
+    if restricted:
+        ensure_agent_container(version_dir, arch=arch)
+        # Odoo and the debugger listen on the same ports as on your machine, since other Odoos may run in the container.
+        command = build_agent_exec_command(
+            version.name,
+            work_dir=version_dir,
+            command=build_odoo_command(options, debug_listen_port=debug_port),
+            tty=sys.stdin.isatty(),
+            env=os.environ,
+            extra_env=env,
+        )
+        # Kept until Odoo replaces `otk`, which then holds the forwarder's input.
+        _forwarder = start_forwarder(version.name, port=port, debug_port=debug_port if debug else None)
+    else:
+        command = build_run_command(
+            options,
+            multiverse_dir=version_dir.parent,
+            git_identity=get_git_identity(),
+            tty=sys.stdin.isatty(),
+            ssh_agent=get_ssh_agent(),
+        )
     addons_paths = get_addons_paths(version_dir, exclude=exclude, community=community)
     addons = ", ".join(str(path.relative_to(version_dir)) for path in addons_paths)
     # Visual Studio Code's task waits for these lines, so they must not wrap.
@@ -179,6 +206,7 @@ def shell(
         Platform | None,
         Option("--platform", help="Use the image of this architecture. Defaults to the architecture of this machine."),
     ] = None,
+    restricted: Annotated[bool, Option("--restricted", help=f"Open the shell {RESTRICTED_HELP}")] = False,
 ) -> None:
     """Open a :computer: shell in the Odoo container of the current Odoo Multiverse version directory.
 
@@ -187,6 +215,12 @@ def shell(
     """
     version_dir, version = get_version_dir()
     tty = sys.stdin.isatty()
+    if restricted:
+        _check_restricted(platform)
+        arch = get_native_arch()
+        _prepare(version_dir, version, arch=arch, build=build, pull=pull)
+        ensure_agent_container(version_dir, arch=arch)
+        _exec(build_agent_exec_command(version.name, work_dir=version_dir, command=["bash"], tty=tty, env=os.environ))
     check_docker()
     if running := get_run_containers(version.name):
         _exec(["docker", "exec", "--interactive", *(["--tty"] if tty else []), running[0], "bash"])
@@ -201,6 +235,22 @@ def shell(
         ssh_agent=get_ssh_agent(),
     )
     _exec(command)
+
+
+def _check_restricted(platform: Platform | None, *, volumes: list[str] | None = None) -> None:
+    """Check that the options can be used with `--restricted`.
+
+    :raises Exit: If they can't, since the agent container has its own mounts and runs the architecture of this machine.
+    """
+    if volumes:
+        print_error("[b]--volume[/b] can't be used with [b]--restricted[/b], since the agent container runs already.\n")
+        raise Exit(1)
+    if platform and platform.value != (native := get_native_arch()):
+        print_error(
+            f"[b]--platform {platform.value}[/b] can't be used with [b]--restricted[/b], since the agent container runs "
+            f"[b]{native}[/b], the architecture of this machine.\n"
+        )
+        raise Exit(1)
 
 
 def _prepare(

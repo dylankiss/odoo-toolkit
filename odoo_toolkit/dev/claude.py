@@ -1,10 +1,7 @@
-import json
 import os
-import subprocess
 import sys
-from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any, NoReturn
+from typing import Annotated, NoReturn
 
 from typer import Context, Exit, Option, Typer
 
@@ -13,15 +10,7 @@ from odoo_toolkit.multiverse_dirs import find_multiverse_dir, get_current_dir
 from odoo_toolkit.mv.config import find_version_dir
 from odoo_toolkit.versions import OdooVersion, get_versions, version_sort_key
 
-from .agent import (
-    CLAUDE_CODE_COMMAND,
-    SPEC_LABEL,
-    build_agent_run_command,
-    build_agent_spec,
-    build_claude_command,
-    get_agent_container_name,
-    get_spec_hash,
-)
+from .agent import CLAUDE_CODE_COMMAND, build_claude_command, ensure_agent_container, get_agent_container_name
 from .claude_code import (
     ClaudeCodeInstallError,
     get_claude_code_path,
@@ -31,8 +20,7 @@ from .claude_code import (
     is_check_due,
     record_check,
 )
-from .common import check_docker, ensure_image, get_image_id, get_network_id, start_services
-from .container import AgentContainerSpec, prepare_agent_container
+from .common import check_docker, ensure_image, start_services
 from .images import Arch, get_native_arch
 from .runtime import check_mountable, get_image_tag
 
@@ -92,7 +80,7 @@ def start_claude(
     if not claude_code_version:
         _update_claude_code(odoo_version, arch=arch)
     start_services()
-    spec = _ensure_agent_container(version_dir, arch=arch)
+    spec = ensure_agent_container(version_dir, arch=arch)
     claude_code = CLAUDE_CODE_COMMAND
     if claude_code_version:
         _ensure_claude_code_version(claude_code_version, odoo_version=odoo_version, arch=arch)
@@ -190,105 +178,6 @@ def _ensure_claude_code_version(claude_code_version: str, *, odoo_version: OdooV
     except ClaudeCodeInstallError as e:
         print_error(f"Installing [b]Claude Code {claude_code_version}[/b] failed.", str(e))
         raise Exit(1) from e
-
-
-def _ensure_agent_container(version_dir: Path, *, arch: Arch) -> AgentContainerSpec:
-    """Make sure the agent container of a version runs, starting, creating or recreating it if needed.
-
-    A stopped container is recreated when it's outdated: created with another specification, on a network that was
-    replaced since, like by `otk dev stop --all`, which it can't start on, or from an earlier build of its image, which
-    it would keep using, and keep on your machine. Everything of yours is in mounts and volumes. A running one is never
-    recreated, since Claude or Odoo may run in it, and you're told.
-
-    :return: Its specification.
-    :raises Exit: If it can't run.
-    """
-    version = version_dir.name
-    name = get_agent_container_name(version)
-    spec = build_agent_spec(version_dir)
-    # Its files can change while it runs, like the instructions for Claude, and a bind mount sees the new content.
-    prepare_agent_container(spec)
-    command = build_agent_run_command(spec, version=version, arch=arch)
-    container = _inspect(name)
-    image_id = get_image_id(spec.image)
-    if container and _is_outdated(
-        container, spec_hash=get_spec_hash(command), image_id=image_id, network_id=get_network_id(spec.network)
-    ):
-        if container.running:
-            print_warning(
-                f"The agent container [b]{name}[/b] runs an earlier setup, which is kept while it runs. It's recreated "
-                "once nothing runs in it anymore and it stopped, or after [b]otk dev stop[/b].\n"
-            )
-            return spec
-        subprocess.run(["docker", "rm", name], capture_output=True, check=False)
-        # Only the container kept its build of the image, gigabytes of it, if that's an earlier one. A build another
-        # container uses stays.
-        if image_id and container.image_id != image_id:
-            subprocess.run(["docker", "image", "rm", container.image_id], capture_output=True, check=False)
-        container = None
-    if container and container.running:
-        return spec
-    if container:
-        command = ["docker", "start", name]
-    with TransientProgress() as progress:
-        progress.add_task(f"Starting the agent container of Odoo {version}", total=None)
-        result = subprocess.run(command, capture_output=True, text=True, check=False)
-    # Another session may have started it at the same time.
-    if result.returncode and not ((container := _inspect(name)) and container.running):
-        print_error(f"Starting the agent container [b]{name}[/b] failed.", result.stderr.strip())
-        raise Exit(1)
-    return spec
-
-
-@dataclass(frozen=True)
-class _Container:
-    """What `otk` needs to know of an existing container."""
-
-    running: bool
-    # The hash of the specification it was created with, if any.
-    spec_hash: str | None
-    # The ID of the build of its image it was created from.
-    image_id: str
-    # The IDs of the networks it's on.
-    network_ids: frozenset[str]
-
-
-def _inspect(name: str) -> _Container | None:
-    """Get what Docker knows of a container, or None if there is no such container."""
-    result = subprocess.run(
-        ["docker", "container", "inspect", "--format", "{{json .}}", name], capture_output=True, text=True, check=False
-    )
-    if result.returncode:
-        return None
-    try:
-        info: dict[str, Any] = json.loads(result.stdout)
-        labels: dict[str, str] = info["Config"]["Labels"] or {}
-        networks: dict[str, dict[str, Any]] = info["NetworkSettings"]["Networks"] or {}
-        return _Container(
-            running=info["State"]["Running"] is True,
-            spec_hash=labels.get(SPEC_LABEL),
-            image_id=str(info["Image"]),
-            network_ids=frozenset(str(network["NetworkID"]) for network in networks.values()),
-        )
-    except (ValueError, KeyError, TypeError, AttributeError):
-        return None
-
-
-def _is_outdated(container: _Container, *, spec_hash: str, image_id: str | None, network_id: str | None) -> bool:
-    """Check whether an agent container is outdated.
-
-    :param container: The agent container.
-    :param spec_hash: The hash of the specification it would be created with now.
-    :param image_id: The ID of the current build of its image, if there is one.
-    :param network_id: The ID of its network as it is now, if there is one. Without it, there is none to start it on.
-    :return: Whether it was created with another specification, from an earlier build of its image, or on a network
-        that was replaced since, like by `otk dev stop --all`.
-    """
-    return (
-        container.spec_hash != spec_hash
-        or bool(image_id and container.image_id != image_id)
-        or bool(network_id and network_id not in container.network_ids)
-    )
 
 
 def _exec(command: list[str]) -> NoReturn:
