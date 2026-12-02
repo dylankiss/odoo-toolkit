@@ -27,8 +27,8 @@ from odoo_toolkit.versions import version_sort_key
 
 from .config import (
     MULTIVERSE_CONFIG_DIR,
-    VERSION_PATTERN,
     get_linked_repos,
+    get_version_dirs,
 )
 from .repos import Outcome, RepoResult
 
@@ -129,8 +129,8 @@ def link_skills(version_dir: Path) -> RepoResult:
     else:
         others = [
             path
-            for path in version_dir.parent.iterdir()
-            if path != version_dir and VERSION_PATTERN.fullmatch(path.name) and (path / "odoo" / "skills").is_dir()
+            for path in get_version_dirs(version_dir.parent)
+            if path != version_dir and (path / "odoo" / "skills").is_dir()
         ]
         if not others:
             return RepoResult("skills", Outcome.SKIPPED, "no skills in this multiverse")

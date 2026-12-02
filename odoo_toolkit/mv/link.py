@@ -63,7 +63,9 @@ def _update_configs(version_dir: Path) -> None:
     The dev container's configuration can't be changed from inside it, so it's only updated on request.
     """
     update_scanned_repos(version_dir)
-    if (version_dir / "odools.toml").is_file():
+    # An empty one is what the agent container leaves, so it can't be written there, not a configuration.
+    odools_file = version_dir / "odools.toml"
+    if odools_file.is_file() and odools_file.stat().st_size:
         configure_language_server(version_dir)
     if (version_dir / ".devcontainer" / "devcontainer.json").is_file():
         print_warning(

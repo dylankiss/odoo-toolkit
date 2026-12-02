@@ -193,6 +193,14 @@ def test_write_vscode_config(tmp_path: Path) -> None:
     assert settings["search.exclude"]["**/static/lib"] is True
     assert settings["files.watcherExclude"]["**/static/lib/**"] is True
     assert "**/i18n/*.po" not in settings["search.exclude"]
+    # Code agents wrote doesn't run by itself on your machine: no test discovery, which imports the tests, no tasks
+    # that start when the folder opens, and no XML file that makes the editor fetch a URL, which could carry data out.
+    assert settings["python.testing.pytestEnabled"] is False
+    assert settings["python.testing.unittestEnabled"] is False
+    assert settings["python.testing.autoTestDiscoverOnSaveEnabled"] is False
+    assert settings["task.allowAutomaticTasks"] == "off"
+    assert settings["xml.validation.resolveExternalEntities"] is False
+    assert settings["xml.downloadExternalResources.enabled"] is False
     launch = json.loads((version_dir / ".vscode" / "launch.json").read_text())
     tasks = json.loads((version_dir / ".vscode" / "tasks.json").read_text())
     run_and_debug = launch["configurations"][0]
@@ -264,20 +272,21 @@ def test_write_devcontainer_config(tmp_path: Path) -> None:
     # The multiverse is mounted at the same path, so links and worktrees work, and nothing else of your machine is.
     assert config["workspaceMount"] == f"source={multiverse_dir},target={multiverse_dir},type=bind"
     assert config["workspaceFolder"] == str(version_dir)
-    # What runs on your machine later can't be changed from the container, if it exists: there is no `.venv` here.
+    # What runs on your machine later can't be changed from the container, like the editor's configuration and the
+    # `.git` files of the worktrees, which say where their Git data is (see the test below for the rest).
     read_only = [mount for mount in config["mounts"] if mount.endswith("readonly")]
-    assert read_only[:2] == [
-        f"source={version_dir / name},target={version_dir / name},type=bind,readonly"
-        for name in (".devcontainer", ".vscode")
-    ]
-    # And the `.git` files of the worktrees, which say where their Git data is (see the test below for the rest).
-    assert read_only[2:4] == [
+    assert {
         f"source={path},target={path},type=bind,readonly"
-        for path in (version_dir / "enterprise" / ".git", version_dir / "odoo" / ".git")
-    ]
+        for path in (
+            version_dir / ".devcontainer",
+            version_dir / ".vscode",
+            version_dir / "enterprise" / ".git",
+            version_dir / "odoo" / ".git",
+        )
+    } <= set(read_only)
     # Claude Code finds the instructions of the container where it reads its own, and they can't be changed from inside.
     instructions_file = version_dir / ".devcontainer" / "CLAUDE.md"
-    assert read_only[4:5] == [f"source={instructions_file},target=/home/odoo/.claude/CLAUDE.md,type=bind,readonly"]
+    assert f"source={instructions_file},target=/home/odoo/.claude/CLAUDE.md,type=bind,readonly" in read_only
     # Claude Code keeps its login in a volume of its own, so you log in once and your own login stays out.
     assert "source=otk-claude,target=/home/odoo/.claude,type=volume" in config["mounts"]
     assert config["containerEnv"]["CLAUDE_CONFIG_DIR"] == "/home/odoo/.claude"
@@ -345,7 +354,7 @@ def test_write_devcontainer_config_protects_what_git_runs(tmp_path: Path) -> Non
         version_dir / "odoo" / ".git",
     ]
     read_only = [mount for mount in config["mounts"] if mount.endswith("readonly")]
-    assert read_only[1:9] == [f"source={path},target={path},type=bind,readonly" for path in protected]
+    assert {f"source={path},target={path},type=bind,readonly" for path in protected} <= set(read_only)
     # The rest of the Git data can be written, so staging, committing and switching branches work.
     assert f"source={bare_dir},target={bare_dir},type=bind,readonly" not in config["mounts"]
     assert f"source={pinned_dir},target={pinned_dir},type=bind,readonly" not in config["mounts"]
