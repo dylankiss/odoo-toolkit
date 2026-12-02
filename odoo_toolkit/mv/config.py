@@ -459,6 +459,11 @@ def find_version_dir(start: Path | None = None) -> Path | None:
     return None
 
 
+def get_version_dirs(multiverse_dir: Path) -> list[Path]:
+    """Get the version directories of a multiverse, like `19.0` and `master`, sorted by name."""
+    return sorted(path for path in multiverse_dir.iterdir() if path.is_dir() and VERSION_PATTERN.fullmatch(path.name))
+
+
 def get_default_repo_path(path: Path, name: str) -> Path:
     """Get the path of a repository given as option, like `--com-path`.
 

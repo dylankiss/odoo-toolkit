@@ -13,7 +13,7 @@ from string import Template
 from typing import Any, Literal, cast
 
 from odoo_toolkit.multiverse_dirs import WORKTREE_SOURCE_DIR
-from odoo_toolkit.mv.config import MULTIVERSE_CONFIG_DIR, get_agent_container_config
+from odoo_toolkit.mv.config import MULTIVERSE_CONFIG_DIR, get_agent_container_config, get_version_dirs
 
 from .images import DOCKER_REPOSITORY
 from .runtime import (
@@ -123,12 +123,7 @@ def build_agent_container_spec(
     multiverse_dir = version_dir.parent
     config = get_agent_container_config(multiverse_dir)
     claude_mounts, claude_env, claude_files = _get_claude_config(config.claude_mounts, files_dir)
-    protected = [
-        Mount("bind", path, path, read_only=True)
-        for name in (".devcontainer", ".vscode")
-        if (path := version_dir / name).is_dir()
-    ]
-    protected += _get_protected_git_mounts(multiverse_dir)
+    protected = _get_protected_editor_mounts(version_dir) + _get_protected_git_mounts(multiverse_dir)
     venv_dir = version_dir / ".venv"
     has_venv = venv_dir.is_dir()
     instructions_file = files_dir / "CLAUDE.md"
@@ -271,6 +266,36 @@ def _get_instructions(version_dir: Path, template: Path, *, odoo_args: list[str]
     )
 
 
+def _get_protected_editor_mounts(version_dir: Path) -> list[Mount]:
+    """Get the read-only mounts of what the editor runs on your machine by itself, in every version of the multiverse.
+
+    That's the tasks and settings of Visual Studio Code, which switch off what would run project code by itself, and
+    what the Odoo language server runs when a window opens: the interpreter and `tsserver` of the `odools.toml` files it
+    reads in the version directory and every folder above it, of which the container only sees the multiverse, and the
+    JavaScript tooling of Community, which has that `tsserver` and the ESLint that the ESLint extension loads. And the
+    dev container configuration of a version that still has one. Every container sees all the versions, so the versions
+    that aren't its own are protected as well.
+    """
+    multiverse_dir = version_dir.parent
+    mounts = [_protect(multiverse_dir / "odools.toml")]
+    for editor_dir in sorted({version_dir, *get_version_dirs(multiverse_dir)}):
+        if (editor_dir / ".devcontainer").is_dir():
+            mounts.append(_protect(editor_dir / ".devcontainer", "dir"))
+        mounts += [_protect(editor_dir / ".vscode", "dir"), _protect(editor_dir / "odools.toml")]
+        if (editor_dir / "odoo").is_dir():
+            mounts.append(_protect(editor_dir / "odoo" / "node_modules", "dir"))
+    return mounts
+
+
+def _protect(path: Path, create: Literal["file", "dir"] = "file") -> Mount:
+    """Get the read-only mount of a path at the same path in the container.
+
+    What's missing is created empty when the container is prepared, since a bind mount needs something to mount, and
+    one created in the container could be written.
+    """
+    return Mount("bind", path, path, read_only=True, create=create)
+
+
 def _get_protected_git_mounts(multiverse_dir: Path) -> list[Mount]:
     """Get the read-only mounts of the Git files of every repository in the multiverse.
 
@@ -283,20 +308,15 @@ def _get_protected_git_mounts(multiverse_dir: Path) -> list[Mount]:
     git_dirs = sorted((multiverse_dir / WORKTREE_SOURCE_DIR).glob("*/.bare"))
     git_dirs += sorted(path for path in multiverse_dir.glob("*/*/.git") if path.is_dir() and not path.is_symlink())
 
-    # What's missing is created empty when the container is prepared, since a bind mount needs something to mount, and
-    # one created in the container could be written.
-    def protect(path: Path, create: Literal["file", "dir"] = "file") -> Mount:
-        return Mount("bind", path, path, read_only=True, create=create)
-
     mounts: list[Mount] = []
     for git_dir in git_dirs:
-        mounts += [protect(git_dir / "config"), protect(git_dir / "hooks", "dir")]
+        mounts += [_protect(git_dir / "config"), _protect(git_dir / "hooks", "dir")]
         # A worktree finds the shared Git data through `commondir`, and has a config of its own once
         # `extensions.worktreeConfig` is on, which `git sparse-checkout` turns on.
         for worktree_dir in sorted(path for path in git_dir.glob("worktrees/*") if path.is_dir()):
-            mounts += [protect(worktree_dir / "commondir"), protect(worktree_dir / "config.worktree")]
+            mounts += [_protect(worktree_dir / "commondir"), _protect(worktree_dir / "config.worktree")]
     # The `.git` file of a worktree says where its Git data is.
     mounts += [
-        protect(path) for path in sorted(multiverse_dir.glob("*/*/.git")) if path.is_file() and not path.is_symlink()
+        _protect(path) for path in sorted(multiverse_dir.glob("*/*/.git")) if path.is_file() and not path.is_symlink()
     ]
     return mounts
