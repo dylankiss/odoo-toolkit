@@ -34,7 +34,7 @@ def test_write_allowed_domains_writes_where_the_proxy_reads(tmp_path: Path, monk
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     config_file = tmp_path / "xdg-config" / "odoo-toolkit" / "config.toml"
     config_file.parent.mkdir(parents=True)
-    config_file.write_text('[devcontainer]\nallowed_domains = ["pypi.org", "*.github.com"]\n')
+    config_file.write_text('[agent_container]\nallowed_domains = ["pypi.org", "*.github.com"]\n')
 
     egress_dir, _ = proxy.write_allowed_domains()
 
@@ -53,7 +53,7 @@ def test_write_allowed_domains_follows_a_changed_list(tmp_path: Path, monkeypatc
     # The first run listed the default domains in your configuration, which you then edit.
     config_file = tmp_path / "xdg-config" / "odoo-toolkit" / "config.toml"
     assert "api.anthropic.com" in config_file.read_text()
-    config_file.write_text('[devcontainer]\nallowed_domains = ["pypi.org"]\n')
+    config_file.write_text('[agent_container]\nallowed_domains = ["pypi.org"]\n')
     # The default domains are gone from it, so the proxy has to restart.
     assert proxy.write_allowed_domains()[1] is True
 
@@ -125,7 +125,7 @@ def test_run_probe_passes_when_it_does_what_it_should(
     monkeypatch.setattr(proxy.subprocess, "run", fake_run)
 
     assert proxy.run_probe(proxy.Probe("x", "true", should_succeed=should_succeed)) is passed
-    # It runs on the network of the dev containers, which is where the dev containers are.
+    # It runs on the network of the agent containers, which is where the agent containers are.
     assert commands[0][:5] == ["docker", "run", "--rm", "--network", "otk-dev"]
 
 
@@ -208,16 +208,16 @@ def test_write_allowed_domains_says_when_a_domain_is_gone(tmp_path: Path, monkey
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "state"))
     config_file = tmp_path / "xdg-config" / "odoo-toolkit" / "config.toml"
     config_file.parent.mkdir(parents=True)
-    config_file.write_text('[devcontainer]\nallowed_domains = ["pypi.org", "github.com"]\n')
+    config_file.write_text('[agent_container]\nallowed_domains = ["pypi.org", "github.com"]\n')
 
     # Nothing was allowed before, and nothing that was allowed is gone.
     assert proxy.write_allowed_domains()[1] is False
     assert proxy.write_allowed_domains()[1] is False
     # Adding a domain doesn't cut anything.
-    config_file.write_text('[devcontainer]\nallowed_domains = ["pypi.org", "github.com", "claude.ai"]\n')
+    config_file.write_text('[agent_container]\nallowed_domains = ["pypi.org", "github.com", "claude.ai"]\n')
     assert proxy.write_allowed_domains()[1] is False
     # Removing one does, since a connection to it may be open.
-    config_file.write_text('[devcontainer]\nallowed_domains = ["pypi.org", "claude.ai"]\n')
+    config_file.write_text('[agent_container]\nallowed_domains = ["pypi.org", "claude.ai"]\n')
     assert proxy.write_allowed_domains()[1] is True
 
 

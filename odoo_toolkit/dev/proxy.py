@@ -1,6 +1,6 @@
-"""The proxy that lets the dev containers reach the domains you allow, and nothing else.
+"""The proxy that lets the agent containers reach the domains you allow, and nothing else.
 
-The dev containers are on a network with no route out. The proxy is on it and on the open network, and only lets the
+The agent containers are on a network with no route out. The proxy is on it and on the open network, and only lets the
 domains in your odoo-toolkit configuration file through (see `odoo_toolkit.dev.allowed_domains`).
 """
 
@@ -52,7 +52,7 @@ def seed_default_domains() -> None:
     """Write the default allowed domains in your configuration if it has none yet, and say so."""
     if ensure_allowed_domains_configured():
         console.print(
-            f"Added the default allowed domains of the dev containers to [u]{get_config_file()}[/u], to edit there. "
+            f"Added the default allowed domains of the agent containers to [u]{get_config_file()}[/u], to edit there. "
             "Apply changes with [b]otk dev egress[/b].\n",
         )
 
@@ -141,7 +141,7 @@ def get_denied_domains() -> list[str]:
     return [] if result.returncode else parse_denied_domains(result.stdout)
 
 
-# The image the checks run in, a small one with curl, on the network of the dev containers.
+# The image the checks run in, a small one with curl, on the network of the agent containers.
 CHECK_IMAGE = "curlimages/curl:8.23.0"
 # Domains no default or usual list allows, to check that the proxy refuses them.
 REFUSED_CANDIDATES = ("example.com", "example.org", "example.net")
@@ -149,12 +149,12 @@ REFUSED_CANDIDATES = ("example.com", "example.org", "example.net")
 
 @dataclass(frozen=True)
 class Probe:
-    """One thing to try from the network of the dev containers, and whether it should work."""
+    """One thing to try from the network of the agent containers, and whether it should work."""
 
     name: str
     script: str
     should_succeed: bool = field(kw_only=True)
-    # The container to run it in, instead of a throwaway one on the network of the dev containers.
+    # The container to run it in, instead of a throwaway one on the network of the agent containers.
     container: str | None = field(default=None, kw_only=True)
 
 
@@ -164,7 +164,7 @@ def is_allowed(domain: str, allowed_domains: list[str]) -> bool:
 
 
 def get_probes(allowed_domains: list[str]) -> list[Probe]:
-    """Get what to try from the network of the dev containers to check that it has no route out but the proxy.
+    """Get what to try from the network of the agent containers to check that it has no route out but the proxy.
 
     :param allowed_domains: The domains the proxy allows.
     :return: The probes: the ones that must fail, and the ones that must work.
@@ -205,7 +205,7 @@ def get_probes(allowed_domains: list[str]) -> list[Probe]:
 
 
 def run_probe(probe: Probe) -> bool:
-    """Run a probe in a throwaway container on the network of the dev containers, or in its own container.
+    """Run a probe in a throwaway container on the network of the agent containers, or in its own container.
 
     :return: Whether it did what it should: worked if it should, and failed if it should.
     """

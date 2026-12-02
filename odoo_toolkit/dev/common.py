@@ -54,10 +54,10 @@ def check_docker() -> None:
 
     :raises Exit: If it isn't.
     """
-    # A container, like a dev container, has no Docker by design: the commands run on your machine.
+    # A container, like an agent container, has no Docker by design: the commands run on your machine.
     in_container = Path("/.dockerenv").exists() or bool(os.environ.get("REMOTE_CONTAINERS"))
     where = (
-        " This looks like a container, like a dev container: run it in a terminal on your machine."
+        " This looks like a container, like an agent container: run it in a terminal on your machine."
         if in_container
         else ""
     )
@@ -119,7 +119,7 @@ def start_services(*, db_port: int | None = None, pgadmin: bool = False, pull: b
                 "[b]docker compose --project-name odoo-dev down[/b] (your data stays).\n"
             )
         if proxy_logs := get_proxy_logs():
-            hint += f"\nThe proxy of the dev containers logged:\n{proxy_logs}\n"
+            hint += f"\nThe proxy of the agent containers logged:\n{proxy_logs}\n"
         print_error(f"Starting the services failed.{hint}", result.stderr.strip())
         raise Exit(1)
     ensure_roles()

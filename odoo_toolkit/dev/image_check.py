@@ -191,7 +191,7 @@ def notify_outdated_images(version: OdooVersion | None = None) -> None:
         if version and image == get_image_tag(version):
             console.print(
                 f"[dim]A newer build of the [b]{version.name}[/b] image is available. Get it with "
-                "[b]otk dev run --pull[/b] or [b]otk dev shell --pull[/b], and rebuild your dev container.[/dim]",
+                "[b]otk dev run --pull[/b] or [b]otk dev shell --pull[/b].[/dim]",
             )
         else:
             console.print(

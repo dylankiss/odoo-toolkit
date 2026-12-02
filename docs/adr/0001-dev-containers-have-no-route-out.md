@@ -5,7 +5,7 @@ container, and the editor runs on the user's machine.
 
 AI agents work in the dev containers and can read the whole multiverse and every database of the shared PostgreSQL, so
 the dev container sits on an internal Docker network with no route out. Its only exit is the egress proxy, which lets the
-allowed domains through (Anthropic's hosts, what Visual Studio Code needs and Odoo's own hosts, by default). Odoo that needs the internet
+allowed domains through (Anthropic's hosts and Odoo's own hosts by default, and what Visual Studio Code needed until ADR 0002). Odoo that needs the internet
 runs in an Odoo container (`otk dev run`) and is debugged from the user's machine, not from the dev container.
 
 We rejected limiting only Claude Code's commands with its sandbox: it can't cover code Claude writes that runs outside

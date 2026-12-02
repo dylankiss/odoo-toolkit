@@ -67,7 +67,7 @@ def test_find_leftovers_lists_containers_before_images(monkeypatch: pytest.Monke
 
     # Containers come first: an image can only go once no container uses it.
     assert leftovers == [
-        Leftover("Dev container", "c1", "otk-19.0-dev", 120_000_000),
+        Leftover("Old dev container", "c1", "otk-19.0-dev", 120_000_000),
         Leftover("Earlier Odoo image", "sha256:abc123def4567890", "abc123def456 (3 weeks ago)", 2_500_000_000),
     ]
 
