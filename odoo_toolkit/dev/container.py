@@ -12,7 +12,8 @@ from pathlib import Path
 from string import Template
 from typing import Any, Literal, cast
 
-from odoo_toolkit.mv.config import MULTIVERSE_CONFIG_DIR, WORKTREE_SOURCE_DIR, get_agent_container_config
+from odoo_toolkit.multiverse_dirs import WORKTREE_SOURCE_DIR
+from odoo_toolkit.mv.config import MULTIVERSE_CONFIG_DIR, get_agent_container_config
 
 from .images import DOCKER_REPOSITORY
 from .runtime import (

@@ -12,8 +12,9 @@ from odoo_toolkit.common import (
     print_success,
 )
 from odoo_toolkit.git_cli import Git, GitError
+from odoo_toolkit.multiverse_dirs import WORKTREE_SOURCE_DIR, find_multiverse_dir, get_current_dir
 
-from .config import WORKTREE_SOURCE_DIR, ConfigError, find_multiverse_dir, get_current_dir, load_config
+from .config import ConfigError, load_config
 from .remotes import CleanupPlan, apply_cleanup, configure_fetching, plan_cleanup
 
 app = Typer()

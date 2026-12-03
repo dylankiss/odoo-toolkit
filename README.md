@@ -351,6 +351,14 @@ idle_stop = "30m"
 
 Before 6.0.0, this table was called `[devcontainer]`, which is still read, with a warning to rename it. Its `extensions` and `settings` are ignored, since the editor runs on your machine.
 
+The Claude Code extension of Visual Studio Code runs Claude in the agent container as well, through `otk-claude-wrapper`, which `odoo-toolkit` installs next to `otk`. Set it as the extension's process wrapper in your Visual Studio Code user settings, the only place the extension reads it from:
+
+```json
+"claudeCode.claudeProcessWrapper": "/path/to/otk-claude-wrapper"
+```
+
+In a window inside your multiverse, Claude then runs in the agent container of the window's version, or of the newest version at the root of the multiverse, with the extension's own version of Claude Code, installed first if the volume doesn't have it. It passes on what the extension tells Claude in the environment (`CLAUDE_CODE_*`, `CLAUDE_AGENT_*` and `MCP_CONNECTION_NONBLOCKING`), except your credentials, and what the agent container sets itself. The selection, @-mentions, diffs and opening files keep working. In a window outside the multiverse, the extension's own Claude runs on your machine, as before.
+
 ### Usage
 
 ```console
