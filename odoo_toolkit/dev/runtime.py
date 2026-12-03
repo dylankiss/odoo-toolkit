@@ -39,9 +39,9 @@ HOME = "/home/odoo"
 # The labels marking the containers of this toolkit, with the Odoo version, and what they're for, as values.
 RUN_LABEL = "io.github.dylankiss.odoo-toolkit.version"
 ROLE_LABEL = "io.github.dylankiss.odoo-toolkit.role"
-# What a container is for: running Odoo, a shell, or exporting terms with `otk po export`.
-Role = Literal["run", "shell", "export"]
-# The port Odoo listens on when it isn't published, like in a dev container, and the one of the debugger in the container.
+# What a container is for: running Odoo, a shell, exporting terms with `otk po export`, or AI agents.
+Role = Literal["run", "shell", "export", "agent"]
+# The port Odoo listens on when it isn't published, like in an agent container, and the one of the debugger in the container.
 ODOO_PORT = 8069
 DEBUG_PORT = 5678
 # Printed when Odoo waits for the debugger, which Visual Studio Code waits for before attaching.
