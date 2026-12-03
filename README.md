@@ -402,6 +402,8 @@ $ otk dev egress [OPTIONS]
 
 That's the Odoo image of every version you used, and the images of the shared services. The services that are running are recreated from their new image, which keeps their data. The earlier builds are removed, unless a container still uses them. Images you built yourself (with `--build`) stay as they are.
 
+It also installs the latest Claude Code for the agent containers.
+
 Odoo servers that are running and dev containers keep the image they started from: restart them, and rebuild the dev containers, to use the new one.
 
 ### Usage
