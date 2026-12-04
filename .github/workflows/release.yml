@@ -31,7 +31,7 @@ jobs:
           echo "Releases are made from master, not $REF." >&2
           exit 1
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
       - run: uv run pytest -q tests
       - name: Bump the version, and commit and tag the release
         id: tag
@@ -69,7 +69,7 @@ jobs:
           ref: refs/tags/${{ env.TAG }}
           # The previous tag, to list the commits since then.
           fetch-depth: 0
-      - uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+      - uses: astral-sh/setup-uv@2a39bcff78b189a5800d31cfcf0205c7a3e8381e # v10.4.1
       - name: Check that the tag is the package version
         run: |
           version="v$(uv version --short)"
