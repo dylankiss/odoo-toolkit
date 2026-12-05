@@ -136,5 +136,11 @@ RUN mkdir /usr/local/bin/typeshed && unzip /tmp/typeshed.zip -d /tmp/typeshed &&
 ADD https://github.com/odoo/odoo-ls/releases/download/1.6.0/odoo-linux-x86_64-1.6.0.tar.gz /tmp/odools.tar.gz
 RUN cd /usr/local/bin && tar xvfz /tmp/odools.tar.gz && chmod 775 /usr/local/bin/odoo_ls_server && rm /tmp/odools.tar.gz
 
+# Install debian packages
+RUN set -x ; \
+    apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends python3-lmdb \
+    && rm -rf /var/lib/apt/lists/*
+
 # Switch user for [Docker Master Noble]
 USER ${USERNAME}

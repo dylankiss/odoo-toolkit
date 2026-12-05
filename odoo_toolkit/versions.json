@@ -34,6 +34,11 @@
     "ubuntu": "resolute",
     "python": "3.14"
   },
+  "saas-20.1": {
+    "image": "DockerMaster",
+    "ubuntu": "resolute",
+    "python": "3.14"
+  },
   "master": {
     "image": "DockerMaster",
     "ubuntu": "resolute",
