@@ -9,6 +9,7 @@ gevent==24.11.1          # python3-gevent
 google-auth==2.40.3      # python3-google-auth
 html2text==2025.4.15     # python3-html2text
 jsonschema==4.19.2       # python3-jsonschema
+lmdb==1.4.1              # python3-lmdb
 markdown2==2.5.4         # python3-markdown2
 markdown==3.10.2         # python3-markdown
 maxminddb==3.0.0         # python3-maxminddb
