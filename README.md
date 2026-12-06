@@ -288,6 +288,7 @@ $ otk dev run -- -d mydb -i sale
 $ otk dev run --port 8070 --debug -- -d mydb
 $ otk dev run --community -- -d community-db
 $ otk dev run -v ~/etc-odoo:/etc/odoo:ro -e KEY=value -- -d mydb
+$ otk dev run --restricted --debug -- -d mydb
 ```
 
 ### Options
@@ -304,9 +305,12 @@ $ otk dev run -v ~/etc-odoo:/etc/odoo:ro -e KEY=value -- -d mydb
 * `--pull`: Pull the latest image, even if you have one already.
 * `--db-port <int>`: The port to reach PostgreSQL on, on your machine. Defaults to the one it runs on, or `5432`. Changing it interrupts the connections to PostgreSQL for a moment.
 * `--platform <amd64|arm64>`: Run the image of this architecture. On Apple Silicon, `amd64` runs emulated and slower, but has what only exists for amd64, like Paper Muncher. Defaults to the architecture of this machine.
+* `--restricted`: Run Odoo in the agent container of the version instead, where it only reaches the allowed domains, through the egress proxy. This is the isolation of the agent container, not Claude Code's sandbox. Odoo and the debugger are published on `127.0.0.1`.
 * `--help`: Show this message and exit.
 
 Run several versions at the same time by giving them different ports, like `otk dev run --port 8070` in another version directory.
+
+With `--restricted`, Odoo runs in the [agent container](#otk-dev-claude) of the version (which is started if needed), with the same options, instead of an Odoo container with the open internet. So it only reaches the [allowed domains](#otk-dev-egress), like Claude. Since Docker can't publish more ports of a running container, a small forwarder (`otk-<version>-forward-<port>`) publishes Odoo, and the debugger with `--debug`, on `127.0.0.1` of your machine, and is removed when Odoo stops. The debugger listens on the same port in the container, so the **Odoo: attach to the debugger** launch configuration works without path mappings. `--volume` and another `--platform` can't be used there, since the agent container runs already, for the architecture of this machine. Your SSH agent and Git identity stay out.
 
 
 ## `otk dev shell`
@@ -326,6 +330,7 @@ $ otk dev shell [OPTIONS]
 * `--build`: Build the image on your machine instead of pulling it.
 * `--pull`: Pull the latest image, even if you have one already.
 * `--platform <amd64|arm64>`: Use the image of this architecture. Defaults to the architecture of this machine.
+* `--restricted`: Open the shell in the agent container of the version instead, where it only reaches the allowed domains, through the egress proxy. This is the isolation of the agent container, not Claude Code's sandbox.
 * `--help`: Show this message and exit.
 
 

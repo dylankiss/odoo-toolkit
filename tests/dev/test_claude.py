@@ -57,7 +57,7 @@ class FakeDocker:
         self.version_installs: list[tuple[str, str, str]] = []
         self.services_started = 0
         self.images: list[str] = []
-        monkeypatch.setattr(claude.subprocess, "run", self.run)
+        monkeypatch.setattr(subprocess, "run", self.run)
         monkeypatch.setattr(claude, "check_docker", lambda: None)
         monkeypatch.setattr(claude, "start_services", self.start_services)
         monkeypatch.setattr(claude, "ensure_image", self.ensure_image)
@@ -265,7 +265,7 @@ def test_a_second_session_starting_at_the_same_time_uses_the_same_container(
             return subprocess.CompletedProcess(cmd, 125, "", 'Conflict. The container name "/otk-19.0-agent" is in use')
         return real_run(cmd, **kwargs)
 
-    monkeypatch.setattr(claude.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
 
     result, executed = run_claude(monkeypatch, version_dir)
 
@@ -281,7 +281,7 @@ def test_claude_fails_when_the_agent_container_does_not_start(monkeypatch: pytes
         docker.commands.append(cmd)
         return subprocess.CompletedProcess(cmd, 1, "", "network otk-dev not found")
 
-    monkeypatch.setattr(claude.subprocess, "run", run)
+    monkeypatch.setattr(subprocess, "run", run)
 
     result, executed = run_claude(monkeypatch, version_dir)
 
@@ -544,7 +544,7 @@ def test_an_agent_container_docker_describes_unreadably_is_created_again(
             return subprocess.CompletedProcess(cmd, 0, "{}", "")
         return run(cmd, **kwargs)
 
-    monkeypatch.setattr(claude.subprocess, "run", run_with_unreadable_inspect)
+    monkeypatch.setattr(subprocess, "run", run_with_unreadable_inspect)
 
     result, executed = run_claude(monkeypatch, multiverse_dir / "19.0")
 
