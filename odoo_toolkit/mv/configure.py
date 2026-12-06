@@ -6,24 +6,19 @@ import re
 import shutil
 import subprocess
 from pathlib import Path
-from string import Template
 from subprocess import CalledProcessError
-from typing import Any, cast
+from typing import Any
 
 from odoo_toolkit.common import (
     console,
 )
-from odoo_toolkit.dev.images import DOCKER_REPOSITORY
+from odoo_toolkit.dev.container import build_agent_container_spec, prepare_agent_container
 from odoo_toolkit.dev.runtime import (
-    CLAUDE_DIR,
     DB_HOST,
     DEV_NETWORK,
-    DEVCONTAINER_VOLUMES,
     EGRESS_HOST,
     ODOO_PORT,
-    PROXY_URL,
     SMTP_HOST,
-    VOLUMES,
     check_mountable,
     get_addons_paths,
     get_odoo_args,
@@ -31,16 +26,12 @@ from odoo_toolkit.dev.runtime import (
 from odoo_toolkit.versions import version_sort_key
 
 from .config import (
+    MULTIVERSE_CONFIG_DIR,
     VERSION_PATTERN,
-    WORKTREE_SOURCE_DIR,
-    get_devcontainer_claude_mounts,
     get_devcontainer_extras,
     get_linked_repos,
 )
 from .repos import Outcome, RepoResult
-
-MULTIVERSE_CONFIG_DIR = Path(__file__).parent.parent / "multiverse_config"
-
 
 # The requirement files to install in each version's virtual environment, relative to the version directory.
 VERSION_REQUIREMENTS = [
@@ -51,12 +42,6 @@ VERSION_REQUIREMENTS = [
 
 # Requirements the versions' own requirements need, but don't pin, like the setuptools Sphinx needs.
 COMPAT_REQUIREMENTS_FILE = MULTIVERSE_CONFIG_DIR / "compat-requirements.txt"
-
-
-# Where the dev containers get your Claude Code plugins, as a read-only seed Claude Code loads them from, and where
-# Claude Code reads the settings enabling them, which nothing in the container can change.
-CLAUDE_PLUGIN_SEED_DIR = "/opt/claude-plugins"
-CLAUDE_MANAGED_SETTINGS = "/etc/claude-code/managed-settings.json"
 
 
 # The requirements of each Runbot image, pinned to the versions of its Ubuntu release by `scripts/sync_requirements.py`.
@@ -480,21 +465,10 @@ def write_devcontainer_config(version_dir: Path, *, reset: bool) -> RepoResult:
         )
 
     template = _read_json(MULTIVERSE_CONFIG_DIR / ".devcontainer" / "devcontainer.json")
-    template["containerEnv"] = {
-        "PYTHONPYCACHEPREFIX": VOLUMES["otk-pycache"],
-        "CLAUDE_CONFIG_DIR": CLAUDE_DIR,
-        # The terminal shows paths from here, which is `~mv`.
-        "OTK_MULTIVERSE_DIR": str(multiverse_dir),
-        # The container has no route out, except to the proxy that only lets the allowed domains through, and the
-        # services next to it, which it reaches directly.
-        **_get_proxy_env(),
-        **template["containerEnv"],
-    }
     # Inside the container, Odoo starts directly: `otk dev run` needs Docker, which isn't available there.
     launch = template["customizations"]["vscode"]["settings"]["launch"]["configurations"][0]
     launch["program"] = str(version_dir / "odoo" / "odoo-bin")
-    odoo_args = get_odoo_args(version_dir)
-    launch["args"] = [*odoo_args, "-d", "${workspaceFolderBasename}"]
+    launch["args"] = [*get_odoo_args(version_dir), "-d", "${workspaceFolderBasename}"]
 
     # The same extensions as the native setup recommends.
     recommended = _read_json(MULTIVERSE_CONFIG_DIR / ".vscode" / "extensions.json")["recommendations"]
@@ -506,94 +480,32 @@ def write_devcontainer_config(version_dir: Path, *, reset: bool) -> RepoResult:
     template["customizations"]["vscode"]["settings"].update(extra_settings)
 
     # What runs on your machine later, like the tasks and the dev container's own configuration, can only be changed from
-    # your machine, so nothing in the container can use it to run code outside it.
+    # your machine, so nothing in the container can use it to run code outside it. The files the container mounts, like
+    # the instructions for Claude Code, are in the read-only `.devcontainer` folder for the same reason.
     config_file.parent.mkdir(exist_ok=True)
-    claude_mounts, claude_env = _get_claude_config(multiverse_dir, config_file.parent)
-    template["containerEnv"] = {**claude_env, **template["containerEnv"]}
-    protected = [path for name in (".devcontainer", ".vscode") if (path := version_dir / name).is_dir()]
-    protected += _get_protected_git_paths(multiverse_dir)
-    venv_dir = version_dir / ".venv"
-    if venv_dir.is_dir():
-        # A failure here mustn't stop the commands that follow, like the one removing the forwarded SSH agent sockets.
-        link_venv = f'{{ for f in /venv/main/*; do ln -sfn "$f" "{venv_dir}/"; done; }} || true'
+    spec = build_agent_container_spec(version_dir, files_dir=config_file.parent)
+    prepare_agent_container(spec)
+    if link_venv := spec.venv_link_command:
         template["postStartCommand"] = f"{template['postStartCommand']}; {link_venv}"
-    # How this container works, for Claude Code. It is in the read-only `.devcontainer` folder and mounted where Claude
-    # Code reads its user instructions, so nothing in the container can change it.
-    instructions_file = config_file.parent / "CLAUDE.md"
-    instructions_file.write_text(
-        _get_devcontainer_instructions(version_dir, odoo_args=odoo_args),
-        encoding="utf-8",
-    )
 
     container_name = f"otk-{version_dir.name}-dev"
+    workspace_mount, *mounts = spec.all_mounts
     config: dict[str, Any] = {
         "name": f"Odoo {version_dir.name}",
-        "image": f"{DOCKER_REPOSITORY}:{version_dir.name}",
-        "workspaceMount": f"source={multiverse_dir},target={multiverse_dir},type=bind",
-        "workspaceFolder": str(version_dir),
+        "image": spec.image,
+        "workspaceMount": workspace_mount.option(),
+        "workspaceFolder": str(spec.work_dir),
         # Runs on your machine. The network only exists once the shared services are running, which `otk dev db` starts.
         # Checking that they already run takes a fraction of a second, where starting them again takes seconds.
-        "initializeCommand": _get_initialize_command(container_name, f"{DOCKER_REPOSITORY}:{version_dir.name}"),
-        "runArgs": [
-            f"--name={container_name}",
-            f"--network={DEV_NETWORK}",
-            "--cap-drop=ALL",
-            "--security-opt=no-new-privileges",
-            "--init",
-        ],
-        "mounts": [
-            *(f"source={volume},target={path},type=volume" for volume, path in DEVCONTAINER_VOLUMES.items()),
-            *(f"source={path},target={path},type=bind,readonly" for path in protected),
-            # The `.venv` of your machine is built for it, so it can't run here, and anything in it would run on your machine
-            # later. The container gets an empty one in memory, which links to the image's own environment when it starts.
-            # Everyone can write in it, since a tmpfs belongs to root, and the container doesn't run as root.
-            *([f"type=tmpfs,target={venv_dir},tmpfs-mode=1777"] if venv_dir.is_dir() else []),
-            f"source={instructions_file},target={CLAUDE_DIR}/CLAUDE.md,type=bind,readonly",
-            *claude_mounts,
-        ],
+        "initializeCommand": _get_initialize_command(container_name, spec.image),
+        "runArgs": [f"--name={container_name}", f"--network={spec.network}", *spec.run_options],
+        "mounts": [mount.option() for mount in mounts],
         "forwardPorts": [ODOO_PORT],
+        "containerEnv": spec.env,
         **template,
     }
     _write_json(config_file, config, overwrite=True)
     return RepoResult("devcontainer", Outcome.UPDATED, "wrote [b]devcontainer.json[/b]")
-
-
-def _get_claude_config(multiverse_dir: Path, devcontainer_dir: Path) -> tuple[list[str], dict[str, str]]:
-    """Get what the dev containers get of your Claude Code configuration: the mounts and the environment variables.
-
-    The folders you want in the container (all of them unless `claude_mounts` in `multiverse.toml` says otherwise) are
-    mounted read-only, and the ones that don't exist are left out, since a bind mount needs something to mount. Your
-    plugins aren't mounted in `~/.claude/plugins` of the container, which keeps its own plugins and their data, but as
-    a read-only seed Claude Code loads them from.
-
-    A read-only managed settings file, which nothing in the container can change, enables the plugins enabled on your
-    machine. It's all the container gets of your settings.
-
-    :param multiverse_dir: The multiverse directory.
-    :param devcontainer_dir: The `.devcontainer` folder to write the managed settings file in.
-    :return: The mounts and the environment variables.
-    """
-    config_dir = Path(os.environ.get("CLAUDE_CONFIG_DIR") or Path.home() / ".claude")
-    managed_settings_file = devcontainer_dir / "managed-settings.json"
-    managed_settings_file.unlink(missing_ok=True)
-    mounts: list[str] = []
-    env: dict[str, str] = {}
-    managed_settings: dict[str, Any] = {}
-    for name in get_devcontainer_claude_mounts(multiverse_dir):
-        source = config_dir / name
-        if not source.is_dir():
-            continue
-        if name != "plugins":
-            mounts.append(f"source={source},target={CLAUDE_DIR}/{name},type=bind,readonly")
-            continue
-        mounts.append(f"source={source},target={CLAUDE_PLUGIN_SEED_DIR},type=bind,readonly")
-        env["CLAUDE_CODE_PLUGIN_SEED_DIR"] = CLAUDE_PLUGIN_SEED_DIR
-        if enabled := _get_enabled_plugins(config_dir):
-            managed_settings["enabledPlugins"] = enabled
-    if managed_settings:
-        _write_json(managed_settings_file, managed_settings, overwrite=True)
-        mounts.append(f"source={managed_settings_file},target={CLAUDE_MANAGED_SETTINGS},type=bind,readonly")
-    return mounts, env
 
 
 def _get_initialize_command(container_name: str, image: str) -> str:
@@ -627,84 +539,6 @@ def _get_initialize_command(container_name: str, image: str) -> str:
         '[ -n "$image" ] && [ -n "$used" ] && [ "$image" != "$used" ] '
         f'&& docker rm {container_name} > /dev/null 2>&1 && docker image rm "$used" > /dev/null 2>&1; true'
     )
-
-
-def _get_proxy_env() -> dict[str, str]:
-    """Get the environment variables that send what a dev container does on the network through its proxy."""
-    proxy = PROXY_URL
-    no_proxy = f"{DB_HOST},{SMTP_HOST},localhost,127.0.0.1,::1"
-    return {
-        # Telemetry and update checks would only be refused, and show up as noise.
-        "CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC": "1",
-        "HTTP_PROXY": proxy,
-        "HTTPS_PROXY": proxy,
-        "http_proxy": proxy,
-        "https_proxy": proxy,
-        "NO_PROXY": no_proxy,
-        "no_proxy": no_proxy,
-    }
-
-
-def _get_enabled_plugins(config_dir: Path) -> dict[str, bool]:
-    """Get the plugins enabled in the settings of your Claude Code configuration, like `{"plugin@marketplace": True}`."""
-    try:
-        settings = _read_json(config_dir / "settings.json")
-    except (OSError, ValueError):
-        return {}
-    plugins = settings.get("enabledPlugins")
-    if not isinstance(plugins, dict):
-        return {}
-    return {
-        name: True
-        for name, enabled in cast("dict[Any, Any]", plugins).items()
-        if isinstance(name, str) and enabled is True
-    }
-
-
-def _get_devcontainer_instructions(version_dir: Path, *, odoo_args: list[str]) -> str:
-    """Get the instructions for Claude Code in the dev container of a version directory."""
-    repos = sorted(path.name for path in version_dir.iterdir() if (path / ".git").exists())
-    template = (MULTIVERSE_CONFIG_DIR / ".devcontainer" / "CLAUDE.md").read_text(encoding="utf-8")
-    return Template(template).safe_substitute(
-        version=version_dir.name,
-        multiverse_dir=version_dir.parent,
-        version_dir=version_dir,
-        repos=", ".join(f"`{repo}`" for repo in repos) or "`odoo`",
-        odoo_bin=version_dir / "odoo" / "odoo-bin",
-        odoo_args=" ".join(odoo_args),
-        db_host=DB_HOST,
-        smtp_host=SMTP_HOST,
-    )
-
-
-def _get_protected_git_paths(multiverse_dir: Path) -> list[Path]:
-    """Get the Git files of every repository in the multiverse, which the dev containers only get to read.
-
-    A dev container can stage, commit and switch branches, but not change what Git runs, or where it finds what it
-    runs, since that would run the next time you use Git on your machine: the config, with its aliases and settings
-    like `core.fsmonitor`, and the hooks of every repository, and the files that lead Git to them. Every dev container
-    sees all the repositories, since the worktrees of all versions share the bare ones, and the other repositories,
-    like the pinned ones, have a `.git` folder in their version directory.
-
-    A bind mount needs something to mount, and a missing one could be created in the container, so the missing ones
-    are created empty.
-    """
-    git_dirs = sorted((multiverse_dir / WORKTREE_SOURCE_DIR).glob("*/.bare"))
-    git_dirs += sorted(path for path in multiverse_dir.glob("*/*/.git") if path.is_dir() and not path.is_symlink())
-    paths: list[Path] = []
-    for git_dir in git_dirs:
-        (git_dir / "hooks").mkdir(exist_ok=True)
-        paths += [git_dir / "config", git_dir / "hooks"]
-        # A worktree finds the shared Git data through `commondir`, and has a config of its own once
-        # `extensions.worktreeConfig` is on, which `git sparse-checkout` turns on.
-        for worktree_dir in sorted(path for path in git_dir.glob("worktrees/*") if path.is_dir()):
-            paths += [worktree_dir / "commondir", worktree_dir / "config.worktree"]
-    # The `.git` file of a worktree says where its Git data is.
-    paths += sorted(path for path in multiverse_dir.glob("*/*/.git") if path.is_file() and not path.is_symlink())
-    for path in paths:
-        if not path.exists():
-            path.touch()
-    return paths
 
 
 def print_devcontainer_notes() -> None:
