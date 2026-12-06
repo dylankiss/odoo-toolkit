@@ -42,3 +42,13 @@ def isolated_claude_config(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> N
 def isolated_state(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
     """Keep what the tests write for the proxy of the dev containers away from the state folder of the user."""
     monkeypatch.setenv("XDG_STATE_HOME", str(tmp_path / "xdg-state"))
+
+
+@pytest.fixture(autouse=True)
+def isolated_vscode_settings(monkeypatch: pytest.MonkeyPatch, tmp_path: Path) -> None:
+    """Keep `otk mv setup` away from the Visual Studio Code user settings of the user."""
+    from odoo_toolkit.mv import vscode_wrapper  # noqa: PLC0415
+
+    monkeypatch.setattr(
+        vscode_wrapper, "get_user_settings_file", lambda: tmp_path / "no-vscode" / "User" / "settings.json"
+    )
