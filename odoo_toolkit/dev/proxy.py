@@ -4,12 +4,11 @@ The dev containers are on a network with no route out. The proxy is on it and on
 domains in your odoo-toolkit configuration file through (see `odoo_toolkit.dev.allowed_domains`).
 """
 
-import os
 import subprocess
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from odoo_toolkit.common import console, get_config_file, write_file_atomically
+from odoo_toolkit.common import console, get_config_file, get_state_dir, write_file_atomically
 
 from .allowed_domains import ensure_allowed_domains_configured, get_allowed_domains
 from .runtime import DB_HOST, DEV_NETWORK, EGRESS_HOST, PROXY_URL
@@ -22,8 +21,7 @@ PLACEHOLDER_DOMAIN = "invalid.invalid"
 
 def get_egress_dir() -> Path:
     """Get the folder the proxy reads its domains from, in `$XDG_STATE_HOME` or `~/.local/state`."""
-    state_home = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
-    return Path(state_home) / "odoo-toolkit" / "egress"
+    return get_state_dir() / "egress"
 
 
 def matches(pattern: str, domain: str) -> bool:

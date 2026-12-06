@@ -49,6 +49,10 @@ def get_argument_name(name: str, nargs: int, *, required: bool) -> str:
     return name if required else f"[{name}]"
 
 
+# What the commands that take more arguments than their own pass them on to, when it isn't Odoo.
+EXTRA_ARGS = {"otk dev claude": "[CLAUDE OPTIONS]"}
+
+
 def render_usage(command_path: str, ctx: Context) -> str:
     """Render the usage line of a command, like `$ otk po export [OPTIONS] MODULES...`."""
     arguments = [
@@ -56,8 +60,9 @@ def render_usage(command_path: str, ctx: Context) -> str:
         for param in ctx.command.get_params(ctx)
         if isinstance(param, TyperArgument)
     ]
-    # Like `otk dev run`, which passes what comes after `--` to Odoo.
-    extra = ["[-- ODOO OPTIONS]"] if ctx.allow_extra_args else []
+    # Like `otk dev run`, which passes what comes after `--` to Odoo, or `otk dev claude`, which passes the options it
+    # doesn't know to Claude.
+    extra = [EXTRA_ARGS.get(command_path, "[-- ODOO OPTIONS]")] if ctx.allow_extra_args else []
     return " ".join(["$", command_path, "[OPTIONS]", *arguments, *extra])
 
 
