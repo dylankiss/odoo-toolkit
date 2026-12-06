@@ -16,6 +16,7 @@ dependencies = [
 
 [project.scripts]
 otk = "odoo_toolkit.main:app"
+otk-claude-wrapper = "odoo_toolkit.claude_wrapper:main"
 
 [tool.ruff]
 line-length = 120

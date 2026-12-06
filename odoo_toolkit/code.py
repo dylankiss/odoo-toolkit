@@ -6,13 +6,8 @@ from urllib.parse import quote
 from typer import Argument, Exit, Option
 
 from .common import print_error
-from .mv.config import (
-    find_multiverse_dir,
-    find_version_dir,
-    get_code_profile,
-    get_current_dir,
-    require_version_dir,
-)
+from .multiverse_dirs import find_multiverse_dir, get_current_dir
+from .mv.config import find_version_dir, get_code_profile, require_version_dir
 
 
 def code(
