@@ -59,7 +59,7 @@ $ otk [OPTIONS] COMMAND [ARGS]...
 | [`otk dev run`](#otk-dev-run)     | Run Odoo for the current Odoo Multiverse version directory, in Docker.              |
 | [`otk dev shell`](#otk-dev-shell) | Open a shell in the Odoo container of the current Odoo Multiverse version directory. |
 | [`otk dev claude`](#otk-dev-claude) | Run Claude Code in the agent container of the current Odoo Multiverse version directory. |
-| [`otk dev stop`](#otk-dev-stop)   | Stop the Odoo containers started with `otk dev run`.                                 |
+| [`otk dev stop`](#otk-dev-stop)   | Stop the Odoo containers started with `otk dev run`, and the agent containers.       |
 | [`otk dev db`](#otk-dev-db)       | Start PostgreSQL and Mailpit, the services Odoo uses, without starting Odoo.        |
 | [`otk dev egress`](#otk-dev-egress) | Apply the allowed domains of the dev containers, and show what they were refused.  |
 | [`otk dev pull`](#otk-dev-pull)   | Pull the newer builds of the Docker images of this toolkit you have.                 |
@@ -337,6 +337,20 @@ Run this command anywhere inside your multiverse. Claude runs in the same folder
 
 Claude Code comes read-only from the `otk-claude-code` volume, and doesn't update itself. This command installs the latest one at most once a day, and [`otk dev pull`](#otk-dev-pull) does it every time. Its instructions for the container are written by `otk` in its state folder (`~/.local/state/odoo-toolkit`, or in `$XDG_STATE_HOME`), and mounted read-only.
 
+The agent container stops by itself once nothing has run in it for 15 minutes, like after you closed the last Claude session, or the last Visual Studio Code window that uses it. A Claude conversation that waits for you counts as running. [`otk dev stop`](#otk-dev-stop) stops it right away. When it starts again, it's recreated if it's outdated: when its specification changed (like your `claude_mounts`), after the shared network was replaced, or after a newer image was pulled, whose earlier build is then removed. A running one is never recreated, and you're told it will be once it stopped. Everything of yours is in mounts and volumes.
+
+Configure the agent containers of a multiverse in the `[agent_container]` table of its `multiverse.toml`:
+
+```toml
+[agent_container]
+# The folders of your Claude Code configuration mounted read-only, all of them by default.
+claude_mounts = ["skills", "plugins"]
+# How long it keeps running once nothing runs in it anymore, like "90s" or "1h30m", "15m" by default. 0 keeps it running.
+idle_stop = "30m"
+```
+
+Before 6.0.0, this table was called `[devcontainer]`, which is still read, with a warning to rename it. Its `extensions` and `settings` are ignored, since the editor runs on your machine.
+
 ### Usage
 
 ```console
@@ -355,9 +369,9 @@ Pass any other options on to Claude, like `--resume`, or after `--`, like `-- --
 
 ## `otk dev stop`
 
-**Stop the Odoo containers started with `otk dev run`.**
+**Stop the Odoo containers started with `otk dev run`, and the agent containers.**
 
-Inside a multiverse version directory, this stops the Odoo containers of that version. Elsewhere, it stops all of them. Your shells and `otk po export` servers keep running. Your databases and filestores stay.
+Inside a multiverse version directory, this stops the Odoo and agent containers of that version. Elsewhere, it stops all of them. Stopping an agent container ends the Claude sessions in it. Your shells and `otk po export` servers keep running. Your databases and filestores stay.
 
 ### Usage
 
@@ -834,7 +848,7 @@ With `--devcontainer`, every version directory gets a [dev container](https://co
 - Everything else in the multiverse can be read and changed in the container, and it can reach the databases of `otk dev`. PostgreSQL itself has no route out, because its superuser (`postgres`, which anything that reaches it can connect as) can make it run programs: it is only on networks without one, and a small forwarder (`otk-postgres-forward`) publishes it on your machine and on the open network, so Odoo containers, pgAdmin and your tools connect as before. Don't keep secrets or data you can't share in your multiverse or those databases if you use AI agents.
 - Claude Code in the container gets instructions on how it works (the source layout, how to start Odoo, the services, and the limits above) from a read-only `CLAUDE.md` that `--update-config` writes in the `.devcontainer` folder. Your own `CLAUDE.md` in the repositories still applies. Its own permission prompts still apply: don't run it in a mode that skips them.
 - The dev container has no route out. It is on a network (`otk-dev`) that only PostgreSQL, Mailpit and a proxy are on, and the proxy (`otk-egress`, a Squid in the shared services) is the only one that also reaches the internet, and only for the domains you allow. This limits everything in the container, Claude Code, Odoo started there and the terminal alike, and what ignores the proxy settings (like a tool that doesn't read `HTTPS_PROXY`) gets no connection at all, and no DNS either. Odoo containers of [`otk dev run`](#otk-dev-run) don't use this network and keep full access, so run Odoo with internet there, and debug it from a window on your machine (`F5` with `otk dev run`), not from the dev container.
-- The domains are `allowed_domains` in a `[devcontainer]` table of your odoo-toolkit configuration file (`~/.config/odoo-toolkit/config.toml`, or in `$XDG_CONFIG_HOME`), which every dev container of yours shares. The first time `otk dev db` or `otk dev egress` runs, it writes the default list into this file for you to edit, unless it already has one. odoo-toolkit doesn't change it afterwards, so add any host it starts to need yourself. The list replaces the default one: Anthropic's hosts for Claude Code, what Visual Studio Code needs to install its server and extensions, and Odoo's own hosts for its documentation and services (like `www.odoo.com` and `iap.odoo.com`, but not `*.odoo.com`, which includes every Odoo Online database, and anyone can create one). Only HTTPS goes through. The dev container also turns off what would only try to reach hosts the proxy refuses anyway: the built-in Copilot features (`chat.disableAIFeatures`), GitLens' AI features and telemetry. You can change those under `[devcontainer.settings]` in `multiverse.toml`. Add what you need, like PyPI or GitHub, then run [`otk dev egress`](#otk-dev-egress), which applies the list right away and shows the domains the proxy recently refused, so you know what to add. `otk dev egress --check` proves the container is closed: from a throwaway container on the same network, it tries to reach the internet directly (which must fail, DNS included) and through the proxy (refused domains must fail, allowed ones must work), and that PostgreSQL can't reach the internet from inside its own container. `*.github.com` allows `github.com` and its subdomains. Removing a domain restarts the proxy, which cuts the connections open to it, and the proxy never tunnels to a private address (like another container or your own network), whatever an allowed name resolves to. Names that aren't domains are left out, and a configuration file with a syntax error allows no domain at all, so a mistake never allows more than you meant.
+- The domains are `allowed_domains` in a `[devcontainer]` table of your odoo-toolkit configuration file (`~/.config/odoo-toolkit/config.toml`, or in `$XDG_CONFIG_HOME`), which every dev container of yours shares. The first time `otk dev db` or `otk dev egress` runs, it writes the default list into this file for you to edit, unless it already has one. odoo-toolkit doesn't change it afterwards, so add any host it starts to need yourself. The list replaces the default one: Anthropic's hosts for Claude Code, what Visual Studio Code needs to install its server and extensions, and Odoo's own hosts for its documentation and services (like `www.odoo.com` and `iap.odoo.com`, but not `*.odoo.com`, which includes every Odoo Online database, and anyone can create one). Only HTTPS goes through. The dev container also turns off what would only try to reach hosts the proxy refuses anyway: the built-in Copilot features (`chat.disableAIFeatures`), GitLens' AI features and telemetry. Add what you need, like PyPI or GitHub, then run [`otk dev egress`](#otk-dev-egress), which applies the list right away and shows the domains the proxy recently refused, so you know what to add. `otk dev egress --check` proves the container is closed: from a throwaway container on the same network, it tries to reach the internet directly (which must fail, DNS included) and through the proxy (refused domains must fail, allowed ones must work), and that PostgreSQL can't reach the internet from inside its own container. `*.github.com` allows `github.com` and its subdomains. Removing a domain restarts the proxy, which cuts the connections open to it, and the proxy never tunnels to a private address (like another container or your own network), whatever an allowed name resolves to. Names that aren't domains are left out, and a configuration file with a syntax error allows no domain at all, so a mistake never allows more than you meant.
 
   ```toml
   [devcontainer]
@@ -844,16 +858,8 @@ With `--devcontainer`, every version directory gets a [dev container](https://co
 - Odoo's skills (the `skills/` folder of the Odoo repository: guidelines, review, security and git conventions) are linked into `.claude/skills` of every version directory by `otk mv setup`, so Claude Code finds them there, natively or in a dev container. It is a link to the repository, so they are the ones of the checked out branch, and nothing is copied. Only the newest versions have a `skills/` folder, so an older version links to the skills of the newest version that has them, until it has its own.
 - Only windows opened in the container are isolated, not agents you start from a terminal on your machine.
 - Visual Studio Code shares your Git config and credential helper with every dev container, which a project can't turn off. Add `"dev.containers.gitCredentialHelperConfigLocation": "none"` to your user settings to keep your GitHub login out. Add `"dev.containers.copyGitConfig": false` as well, unless you've checked that your `~/.gitconfig` holds no secrets, like a token in `url.*.insteadOf` or `http.extraHeader`, which the container could use to reach GitHub.
-- Extensions and settings you want in the dev containers of this multiverse, like a spell checker, go in a `[devcontainer]` table in `multiverse.toml`, which `--update-config` applies. Extensions you want in every dev container go in the `dev.containers.defaultExtensions` user setting.
-
-  ```toml
-  [devcontainer]
-  extensions = ["streetsidesoftware.code-spell-checker"]
-
-  [devcontainer.settings]
-  "cSpell.allowCompoundWords" = true
-  ```
-- Your Claude Code skills, agents, commands, output styles and plugins are available in the container, read-only: it can use them but not change them. `--update-config` mounts the ones that exist in your Claude Code configuration folder (`~/.claude`, or `CLAUDE_CONFIG_DIR`). Your plugins are a read-only [seed](https://code.claude.com/docs/en/plugins/org.md#seed-containers-and-ci) the container's own plugins folder is kept apart from, and the plugins you enabled in your user settings are enabled in the container through a read-only managed settings file in the `.devcontainer` folder. That is all the container gets of your settings: not the rest of them, your hooks, login or conversations. Plugins, and the hooks or MCP servers they bring, run in the container. To mount fewer, list them in `claude_mounts` in the `[devcontainer]` table of `multiverse.toml`, like `claude_mounts = ["skills"]`, or use `claude_mounts = []` for none.
+- Extensions you want in every dev container go in the `dev.containers.defaultExtensions` user setting. The `extensions` and `settings` of a `[devcontainer]` table in `multiverse.toml` are ignored.
+- Your Claude Code skills, agents, commands, output styles and plugins are available in the container, read-only: it can use them but not change them. `--update-config` mounts the ones that exist in your Claude Code configuration folder (`~/.claude`, or `CLAUDE_CONFIG_DIR`). Your plugins are a read-only [seed](https://code.claude.com/docs/en/plugins/org.md#seed-containers-and-ci) the container's own plugins folder is kept apart from, and the plugins you enabled in your user settings are enabled in the container through a read-only managed settings file in the `.devcontainer` folder. That is all the container gets of your settings: not the rest of them, your hooks, login or conversations. Plugins, and the hooks or MCP servers they bring, run in the container. To mount fewer, list them in `claude_mounts` in the `[agent_container]` table of `multiverse.toml`, like `claude_mounts = ["skills"]`, or use `claude_mounts = []` for none.
 - Claude Code is installed, but your login on your machine stays out. Log in once in the container: it's kept in the `otk-claude` volume, which all your dev containers share, so it survives rebuilds.
 
 ### Usage
