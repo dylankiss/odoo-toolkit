@@ -1,4 +1,4 @@
-"""The command to apply the domains the dev containers can reach, and to see what they were refused."""
+"""The command to apply the domains the agent containers can reach, and to see what they were refused."""
 
 from typing import Annotated
 
@@ -30,28 +30,28 @@ def egress(
         bool,
         Option(
             "--check",
-            help="Check that the network of the dev containers has no route out except the proxy, and that the proxy "
+            help="Check that the network of the agent containers has no route out except the proxy, and that the proxy "
             "only lets the allowed domains through, with a throwaway container.",
         ),
     ] = False,
 ) -> None:
-    """Apply the allowed :globe_with_meridians: domains of the dev containers, and show what they were refused.
+    """Apply the allowed :globe_with_meridians: domains of the agent containers, and show what they were refused.
 
-    The dev containers have no route out, except through a proxy that only lets the domains in `allowed_domains` in the
-    `[devcontainer]` table of your odoo-toolkit configuration file (`~/.config/odoo-toolkit/config.toml`, or in
+    The agent containers have no route out, except through a proxy that only lets the domains in `allowed_domains` in the
+    `[agent_container]` table of your odoo-toolkit configuration file (`~/.config/odoo-toolkit/config.toml`, or in
     `$XDG_CONFIG_HOME`) through. It replaces the default list:\n
     \n
-    `[devcontainer]`\n
+    `[agent_container]`\n
     `allowed_domains = ["api.anthropic.com", "claude.ai", "pypi.org", "*.github.com"]`\n
     \n
     The first time, it writes the default list into that file for you to edit. `*.github.com` allows `github.com` and
-    its subdomains. Run this command after changing the list: the dev containers
+    its subdomains. Run this command after changing the list: the agent containers
     pick it up right away. `otk dev db` applies it as well.
 
-    With `--check`, it also tries to reach the internet from the network of the dev containers, directly and through the
+    With `--check`, it also tries to reach the internet from the network of the agent containers, directly and through the
     proxy, to prove that nothing gets out that shouldn't.
     """
-    print_command_title(":globe_with_meridians: Dev Container Network")
+    print_command_title(":globe_with_meridians: Agent Container Network")
     check_docker()
     _, domains_removed = write_allowed_domains()
     if not reload_proxy(restart=domains_removed):
@@ -83,9 +83,9 @@ def egress(
         console.print()
         if failed:
             print_error(
-                "The dev containers aren't closed as they should be. Don't trust them with data you can't share."
+                "The agent containers aren't closed as they should be. Don't trust them with data you can't share."
             )
             raise Exit(1)
         print_success(
-            "The dev containers have no route out except through the proxy, and it only lets the allowed domains.\n"
+            "The agent containers have no route out except through the proxy, and it only lets the allowed domains.\n"
         )

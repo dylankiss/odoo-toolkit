@@ -1,4 +1,4 @@
-"""Configure the version directories of a multiverse: links, Python and JavaScript tooling, editors and dev containers."""
+"""Configure the version directories of a multiverse: links, Python and JavaScript tooling, and editors."""
 
 import json
 import os
@@ -7,21 +7,10 @@ import shutil
 import subprocess
 from pathlib import Path
 from subprocess import CalledProcessError
-from typing import Any
+from typing import Any, cast
 
-from odoo_toolkit.common import (
-    console,
-)
-from odoo_toolkit.dev.container import build_agent_container_spec, prepare_agent_container
 from odoo_toolkit.dev.runtime import (
-    DB_HOST,
-    DEV_NETWORK,
-    EGRESS_HOST,
-    ODOO_PORT,
-    SMTP_HOST,
-    check_mountable,
     get_addons_paths,
-    get_odoo_args,
 )
 from odoo_toolkit.versions import version_sort_key
 
@@ -57,6 +46,12 @@ ODOO_RUFF_FILE = "ruff-odoo.toml"
 
 # Matches the package name at the start of a requirement, like `Pillow` in `Pillow==10.2.0 ; python_version >= '3.12'`.
 REQUIREMENT_NAME_PATTERN = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]*")
+
+
+# The folder of the dev container configuration `otk mv setup --devcontainer` wrote before 6.0.0, and the files it
+# wrote there, which `--update-config` removes now that the editor runs on your machine.
+DEVCONTAINER_DIR = ".devcontainer"
+DEVCONTAINER_FILES = ("devcontainer.json", "CLAUDE.md", "managed-settings.json")
 
 
 # Files copied into the Community and Enterprise repositories to enable the JavaScript tooling.
@@ -368,7 +363,7 @@ def configure_language_server(version_dir: Path) -> RepoResult:
     workspace folder, which it expands: without them, it searches the whole version directory for them first, which
     takes seconds over a mounted folder. And it gets the `tsserver` of the JavaScript tooling, because it only finds one
     on the `PATH`, where there is none. That path is absolute, since it isn't known whether a command expands variables.
-    It is the same on your machine and in a dev container, which mounts the multiverse at the same path.
+    It is the same on your machine and in the agent container, which mounts the multiverse at the same path.
 
     :param version_dir: The version directory.
     :return: The result of writing the configuration.
@@ -441,111 +436,36 @@ def write_vscode_config(version_dir: Path, *, reset: bool) -> RepoResult:
     return RepoResult("vscode", Outcome.UPDATED, f"wrote [b]{'[/b], [b]'.join(written)}[/b]")
 
 
-def write_devcontainer_config(version_dir: Path, *, reset: bool) -> RepoResult:
-    """Write the dev container configuration of a version directory.
+def remove_devcontainer_config(version_dir: Path, *, reset: bool) -> RepoResult:
+    """Remove the dev container configuration `otk mv setup --devcontainer` wrote before 6.0.0, now that it's gone.
 
-    A window opened in the dev container only sees the multiverse directory, which is mounted at the same path as on
-    your machine, so the links between repositories and the Git worktrees keep working. Your home folder, SSH keys and
-    Git credentials aren't available there, and VS Code's sharing of them is switched off as far as a project can.
+    Only a `devcontainer.json` that names the dev container of this version (`otk-<version>-dev`) is the toolkit's, and
+    only the files the toolkit wrote next to it are removed, with the folder once it's empty: what you added stays.
 
     :param version_dir: The version directory.
-    :param reset: Whether to overwrite an existing configuration.
-    :return: The result of writing the configuration.
+    :param reset: Whether to remove it, which only `--update-config` does, like it only then overwrites configurations.
+    :return: The result of removing it.
     """
-    multiverse_dir = version_dir.parent
-    if problem := check_mountable(multiverse_dir):
-        return RepoResult("devcontainer", Outcome.WARNING, problem)
-    config_file = version_dir / ".devcontainer" / "devcontainer.json"
-    if config_file.exists() and not reset:
+    devcontainer_dir = version_dir / DEVCONTAINER_DIR
+    try:
+        config: object = json.loads((devcontainer_dir / "devcontainer.json").read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        config = None
+    run_args = cast("dict[str, Any]", config).get("runArgs") if isinstance(config, dict) else None
+    if not isinstance(run_args, list) or f"--name=otk-{version_dir.name}-dev" not in run_args:
+        return RepoResult("devcontainer", Outcome.SKIPPED, "not written by the toolkit, so it's kept")
+    if not reset:
         return RepoResult(
-            "devcontainer",
-            Outcome.SKIPPED,
-            "already configured (use [b]--update-config[/b] to overwrite)",
+            "devcontainer", Outcome.SKIPPED, "the dev container is gone (use [b]--update-config[/b] to remove it)"
         )
-
-    template = _read_json(MULTIVERSE_CONFIG_DIR / ".devcontainer" / "devcontainer.json")
-    # Inside the container, Odoo starts directly: `otk dev run` needs Docker, which isn't available there.
-    launch = template["customizations"]["vscode"]["settings"]["launch"]["configurations"][0]
-    launch["program"] = str(version_dir / "odoo" / "odoo-bin")
-    launch["args"] = [*get_odoo_args(version_dir), "-d", "${workspaceFolderBasename}"]
-
-    # The same extensions as the native setup recommends.
-    recommended = _read_json(MULTIVERSE_CONFIG_DIR / ".vscode" / "extensions.json")["recommendations"]
-    template["customizations"]["vscode"]["extensions"] += recommended
-
-    # What runs on your machine later, like the tasks and the dev container's own configuration, can only be changed from
-    # your machine, so nothing in the container can use it to run code outside it. The files the container mounts, like
-    # the instructions for Claude Code, are in the read-only `.devcontainer` folder for the same reason.
-    config_file.parent.mkdir(exist_ok=True)
-    spec = build_agent_container_spec(version_dir, files_dir=config_file.parent)
-    prepare_agent_container(spec)
-    if link_venv := spec.venv_link_command:
-        template["postStartCommand"] = f"{template['postStartCommand']}; {link_venv}"
-
-    container_name = f"otk-{version_dir.name}-dev"
-    workspace_mount, *mounts = spec.all_mounts
-    config: dict[str, Any] = {
-        "name": f"Odoo {version_dir.name}",
-        "image": spec.image,
-        "workspaceMount": workspace_mount.option(),
-        "workspaceFolder": str(spec.work_dir),
-        # Runs on your machine. The network only exists once the shared services are running, which `otk dev db` starts.
-        # Checking that they already run takes a fraction of a second, where starting them again takes seconds.
-        "initializeCommand": _get_initialize_command(container_name, spec.image),
-        "runArgs": [f"--name={container_name}", f"--network={spec.network}", *spec.run_options],
-        "mounts": [mount.option() for mount in mounts],
-        "forwardPorts": [ODOO_PORT],
-        "containerEnv": spec.env,
-        **template,
-    }
-    _write_json(config_file, config, overwrite=True)
-    return RepoResult("devcontainer", Outcome.UPDATED, "wrote [b]devcontainer.json[/b]")
-
-
-def _get_initialize_command(container_name: str, image: str) -> str:
-    """Get the command that runs on your machine before a dev container starts.
-
-    It makes sure the shared services run, and removes the container if it's stopped on a network that was replaced, or
-    created from an earlier build of its image. That build is removed too, since only the container kept it.
-
-    :param container_name: The name of the dev container, like `otk-19.0-dev`.
-    :param image: Its image, like `dylankiss/odoo-dev:19.0`.
-    """
-    return (
-        f"[ \"$(docker inspect -f '{{{{.State.Health.Status}}}}' {DB_HOST} 2>/dev/null)\" = healthy ] "
-        f"&& [ \"$(docker inspect -f '{{{{.State.Running}}}}' {SMTP_HOST} 2>/dev/null)\" = true ] "
-        f"&& [ \"$(docker inspect -f '{{{{.State.Running}}}}' {EGRESS_HOST} 2>/dev/null)\" = true ] "
-        f"|| otk dev db > /dev/null 2>&1 || docker network inspect {DEV_NETWORK} > /dev/null 2>&1 "
-        "|| { echo 'Run `otk dev db` first.' >&2; exit 1; }"
-        # A stopped container that is on a network that was replaced since, like by `otk dev stop --all`, or on the
-        # network of an older configuration, can't start. Removing it makes Visual Studio Code create it again,
-        # and everything of yours is in mounts and volumes. A running one is left alone.
-        f"; network=$(docker network inspect -f '{{{{.Id}}}}' {DEV_NETWORK} 2>/dev/null); "
-        f"current=$(docker inspect -f '{{{{range .NetworkSettings.Networks}}}}{{{{.NetworkID}}}} {{{{end}}}}' "
-        f"{container_name} 2>/dev/null); "
-        '[ -n "$network" ] && [ -n "$current" ] && [ "${current#*$network}" = "$current" ] '
-        f"&& docker rm {container_name} > /dev/null 2>&1; "
-        # A stopped container keeps the build of its image it was created from, even after a newer one was pulled: it
-        # wouldn't get the update, and that build, gigabytes of it, couldn't be removed. Its own changes go with it, like
-        # the caches it wrote, which only grow. A running one is left alone, and so is a build another container uses.
-        f"image=$(docker image inspect -f '{{{{.Id}}}}' {image} 2>/dev/null); "
-        f"used=$(docker inspect -f '{{{{.Image}}}}' {container_name} 2>/dev/null); "
-        '[ -n "$image" ] && [ -n "$used" ] && [ "$image" != "$used" ] '
-        f'&& docker rm {container_name} > /dev/null 2>&1 && docker image rm "$used" > /dev/null 2>&1; true'
-    )
-
-
-def print_devcontainer_notes() -> None:
-    """Explain what a dev container doesn't cover, and the settings that only you can change."""
-    console.print(
-        "[b]Dev containers[/b] are opened with [b]Dev Containers: Reopen in Container[/b]. They only isolate windows "
-        "opened that way, not agents started from a terminal on your machine.\n\n"
-        "Visual Studio Code shares your Git credential helper and Git config with every dev container, which a project "
-        "can't turn off. To keep your GitHub login out, add this to your user settings:\n"
-        '  "dev.containers.gitCredentialHelperConfigLocation": "none"\n\n'
-        "Your Git config can hold secrets too, so unless you've checked yours, also add:\n"
-        '  "dev.containers.copyGitConfig": false\n',
-    )
+    for name in DEVCONTAINER_FILES:
+        (devcontainer_dir / name).unlink(missing_ok=True)
+    if any(devcontainer_dir.iterdir()):
+        return RepoResult(
+            "devcontainer", Outcome.UPDATED, f"removed the dev container, kept your files in [b]{DEVCONTAINER_DIR}[/b]"
+        )
+    devcontainer_dir.rmdir()
+    return RepoResult("devcontainer", Outcome.UPDATED, f"removed the dev container ([b]{DEVCONTAINER_DIR}[/b])")
 
 
 def update_scanned_repos(version_dir: Path) -> None:

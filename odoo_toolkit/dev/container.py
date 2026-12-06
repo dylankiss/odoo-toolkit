@@ -13,21 +13,20 @@ from string import Template
 from typing import Any, Literal, cast
 
 from odoo_toolkit.multiverse_dirs import WORKTREE_SOURCE_DIR
-from odoo_toolkit.mv.config import MULTIVERSE_CONFIG_DIR, get_agent_container_config, get_version_dirs
+from odoo_toolkit.mv.config import get_agent_container_config, get_version_dirs
 
 from .images import DOCKER_REPOSITORY
 from .runtime import (
+    AGENT_VOLUMES,
     CLAUDE_DIR,
     DB_HOST,
     DEV_NETWORK,
-    DEVCONTAINER_VOLUMES,
     PROXY_URL,
     SMTP_HOST,
     VOLUMES,
     get_odoo_args,
 )
 
-INSTRUCTIONS_TEMPLATE = MULTIVERSE_CONFIG_DIR / ".devcontainer" / "CLAUDE.md"
 # The instructions of the agent container, where the editor runs on your machine.
 AGENT_INSTRUCTIONS_TEMPLATE = Path(__file__).parent / "agent_files" / "CLAUDE.md"
 
@@ -55,7 +54,7 @@ GIT_ENV = {
 
 @dataclass(frozen=True)
 class Mount:
-    """A mount of the container, in the syntax both `docker run --mount` and dev containers read."""
+    """A mount of the container, in the syntax of `docker run --mount`."""
 
     type: Literal["bind", "volume", "tmpfs"]
     # A path of your machine for a bind mount, the name of a volume, or nothing for a tmpfs.
@@ -108,16 +107,13 @@ class AgentContainerSpec:
         return (Mount("bind", self.multiverse_dir, self.multiverse_dir), *self.mounts)
 
 
-def build_agent_container_spec(
-    version_dir: Path, *, files_dir: Path, instructions_template: Path = INSTRUCTIONS_TEMPLATE
-) -> AgentContainerSpec:
+def build_agent_container_spec(version_dir: Path, *, files_dir: Path) -> AgentContainerSpec:
     """Build the specification of the agent container of a version directory.
 
     It only reads: your multiverse, its configuration and your Claude Code configuration.
 
     :param version_dir: The version directory.
     :param files_dir: Where the files the container mounts are written, outside its reach.
-    :param instructions_template: The instructions for Claude Code in the container.
     :return: The specification.
     """
     multiverse_dir = version_dir.parent
@@ -128,7 +124,7 @@ def build_agent_container_spec(
     has_venv = venv_dir.is_dir()
     instructions_file = files_dir / "CLAUDE.md"
     mounts = (
-        *(Mount("volume", volume, path) for volume, path in DEVCONTAINER_VOLUMES.items()),
+        *(Mount("volume", volume, path) for volume, path in AGENT_VOLUMES.items()),
         *protected,
         # The `.venv` of your machine is built for it, so it can't run here, and anything in it would run on your machine
         # later. The container gets an empty one in memory instead.
@@ -147,7 +143,9 @@ def build_agent_container_spec(
         **GIT_ENV,
     }
     files: dict[Path, str | None] = {
-        instructions_file: _get_instructions(version_dir, instructions_template, odoo_args=get_odoo_args(version_dir)),
+        instructions_file: _get_instructions(
+            version_dir, AGENT_INSTRUCTIONS_TEMPLATE, odoo_args=get_odoo_args(version_dir)
+        ),
         **claude_files,
     }
     return AgentContainerSpec(
@@ -273,8 +271,9 @@ def _get_protected_editor_mounts(version_dir: Path) -> list[Mount]:
     what the Odoo language server runs when a window opens: the interpreter and `tsserver` of the `odools.toml` files it
     reads in the version directory and every folder above it, of which the container only sees the multiverse, and the
     JavaScript tooling of Community, which has that `tsserver` and the ESLint that the ESLint extension loads. And the
-    dev container configuration of a version that still has one. Every container sees all the versions, so the versions
-    that aren't its own are protected as well.
+    configuration of the dev container of before 6.0.0, until `otk mv setup --update-config` removes it, since Visual
+    Studio Code could still run it. Every container sees all the versions, so the versions that aren't its own are
+    protected as well.
     """
     multiverse_dir = version_dir.parent
     mounts = [_protect(multiverse_dir / "odools.toml")]
