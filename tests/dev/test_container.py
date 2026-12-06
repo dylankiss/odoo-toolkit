@@ -32,6 +32,8 @@ def test_the_agent_container_cannot_change_what_runs_on_your_machine(tmp_path: P
     multiverse_dir = tmp_path / "mv"
     version_dir = make_version_dir(multiverse_dir)
     (version_dir / ".vscode").mkdir()
+    (version_dir / "odools.toml").write_text("[[config]]\n")
+    other_version_dir = make_version_dir(multiverse_dir, "18.0")
     bare_dir = multiverse_dir / ".worktree-source" / "odoo" / ".bare"
     (bare_dir / "worktrees" / "odoo").mkdir(parents=True)
     (bare_dir / "config").write_text("[core]\n\tbare = true\n")
@@ -51,6 +53,16 @@ def test_the_agent_container_cannot_change_what_runs_on_your_machine(tmp_path: P
         version_dir / "odoo" / ".git",
         version_dir / "enterprise" / ".git",
     } <= read_only
+    # What the editor runs on your machine by itself, in every version, since the container sees them all: the tasks
+    # and settings, the configuration of the Odoo language server in the version directory and the multiverse, which says
+    # what interpreter and `tsserver` it runs, and the JavaScript tooling that it and ESLint run.
+    for editor_dir in (version_dir, other_version_dir):
+        assert {
+            editor_dir / ".vscode",
+            editor_dir / "odools.toml",
+            editor_dir / "odoo" / "node_modules",
+        } <= read_only
+    assert multiverse_dir / "odools.toml" in read_only
     # The rest of the Git data can be written, so staging, committing and switching branches work.
     assert bare_dir not in read_only
     # Building only reads: what's missing is only created when the container is prepared.
@@ -63,6 +75,10 @@ def test_the_agent_container_cannot_change_what_runs_on_your_machine(tmp_path: P
     assert (bare_dir / "hooks").is_dir()
     assert (worktree_dir / "config.worktree").read_text() == ""
     assert (bare_dir / "config").read_text() == "[core]\n\tbare = true\n"
+    assert (multiverse_dir / "odools.toml").read_text() == ""
+    assert (version_dir / "odools.toml").read_text() == "[[config]]\n"
+    assert (other_version_dir / ".vscode").is_dir()
+    assert (version_dir / "odoo" / "node_modules").is_dir()
     assert "Odoo 19.0" in (tmp_path / "files" / "CLAUDE.md").read_text()
 
 

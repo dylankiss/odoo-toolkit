@@ -178,6 +178,8 @@ def test_cli_link_and_unlink(multiverse: Path, monkeypatch: pytest.MonkeyPatch) 
     settings = multiverse / "19.0" / ".vscode" / "settings.json"
     settings.parent.mkdir()
     settings.write_text('{"editor.rulers": [120]}')
+    # The empty one the agent container leaves, so it can't be written there, isn't a configuration to update.
+    (multiverse / "19.0" / "odools.toml").touch()
     monkeypatch.chdir(multiverse / "19.0" / "odoo")
     runner = CliRunner()
 
@@ -186,6 +188,7 @@ def test_cli_link_and_unlink(multiverse: Path, monkeypatch: pytest.MonkeyPatch) 
     assert result.exit_code == 0, result.output
     assert (multiverse / "19.0" / "odoofin").readlink() == Path("../odoofin")
     assert json.loads(settings.read_text()) == {"editor.rulers": [120], "git.scanRepositories": ["odoofin"]}
+    assert (multiverse / "19.0" / "odools.toml").read_text() == ""
 
     result = runner.invoke(app, ["mv", "unlink", "odoofin"])
 
