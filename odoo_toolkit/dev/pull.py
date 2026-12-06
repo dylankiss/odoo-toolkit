@@ -6,9 +6,10 @@ from typer import Exit, Typer
 from odoo_toolkit.common import TransientProgress, console, print_command_title, print_error, print_success
 from odoo_toolkit.versions import get_versions
 
+from .claude_code import ClaudeCodeInstallError, install_claude_code
 from .common import check_docker, ensure_image, get_db_port, get_image_id, remove_replaced_image, start_services
 from .image_check import get_local_digests, get_service_images
-from .images import DOCKER_REPOSITORY, Arch
+from .images import DOCKER_REPOSITORY, Arch, get_native_arch
 from .runtime import get_image_tag
 
 app = Typer()
@@ -23,13 +24,19 @@ def pull() -> None:
     That's the Odoo image of every version you used, and the images of the shared services. The services that are
     running are recreated from their new image, which keeps their data. The earlier builds are removed, unless a
     container still uses them. Images you built yourself (with `--build`) stay as they are.
+
+    It also installs the latest Claude Code for the agent containers.
     """
     print_command_title(":arrow_down: Pull Images")
     check_docker()
-    updated, failed = pull_odoo_images()
+    odoo_images = get_local_odoo_images()
+    updated, failed = pull_odoo_images(odoo_images)
     service_updated, service_failed = pull_service_images()
     updated += service_updated
     failed += service_failed
+    claude_code_updated, claude_code_failed = pull_claude_code(odoo_images)
+    updated += claude_code_updated
+    failed += claude_code_failed
     if updated:
         console.print(f"Updated: [b]{'[/b], [b]'.join(updated)}[/b]\n")
         if any(image.startswith(f"{DOCKER_REPOSITORY}:") for image in updated):
@@ -72,15 +79,16 @@ def get_local_odoo_images() -> list[tuple[str, Arch]]:
     return images
 
 
-def pull_odoo_images() -> tuple[list[str], list[str]]:
+def pull_odoo_images(images: list[tuple[str, Arch]]) -> tuple[list[str], list[str]]:
     """Pull the newer builds of the Odoo images on this machine.
 
+    :param images: The Odoo images on this machine, with their architecture.
     :return: The images that were updated, and the ones that failed.
     """
     versions = {get_image_tag(version): version for version in get_versions().values()}
     updated: list[str] = []
     failed: list[str] = []
-    for image, arch in get_local_odoo_images():
+    for image, arch in images:
         version = versions.get(image)
         if not version:
             console.print(f"Skipping [b]{image}[/b]: this version of odoo-toolkit doesn't support it.")
@@ -121,6 +129,28 @@ def pull_service_images() -> tuple[list[str], list[str]]:
     for image in updated:
         remove_replaced_image(image, previous_ids[image])
     return updated, failed
+
+
+def pull_claude_code(odoo_images: list[tuple[str, Arch]]) -> tuple[list[str], list[str]]:
+    """Install the latest Claude Code for the agent containers, in the image of a version on this machine.
+
+    :param odoo_images: The Odoo images on this machine, with their architecture.
+    :return: What was updated, and what failed, as lists of at most one item.
+    """
+    arch = get_native_arch()
+    supported = {get_image_tag(version) for version in get_versions().values()}
+    image = next((image for image, image_arch in odoo_images if image_arch == arch and image in supported), None)
+    if not image:
+        console.print(f"Skipping [b]Claude Code[/b]: it needs the {arch} image of a version, and you have none yet.")
+        return [], []
+    try:
+        with TransientProgress() as progress:
+            progress.add_task("Installing the latest Claude Code", total=None)
+            version, new = install_claude_code(image, arch=arch)
+    except ClaudeCodeInstallError as e:
+        print_error("Installing [b]Claude Code[/b] failed.", str(e))
+        return [], ["Claude Code"]
+    return ([f"Claude Code {version}"] if new else []), []
 
 
 def _is_running(container: str) -> bool:
