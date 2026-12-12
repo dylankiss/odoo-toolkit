@@ -121,7 +121,7 @@ RUN set -x ; \
     && rm -rf /tmp/libfaketime-3062fb20041552727bdb810456d2f1b4001b341f
 
 # CACHE 600
-ADD https://github.com/odoo/paper-muncher/releases/download/v0.10.0/paper-muncher_v0.10.0_resolute_amd64.deb /tmp/paper.deb
+ADD https://github.com/odoo/paper-muncher/releases/download/v0.11.0/paper-muncher_v0.11.0_resolute_amd64.deb /tmp/paper.deb
 RUN set -x ; \
     apt-get update \
     && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends /tmp/paper.deb \
