@@ -24,8 +24,9 @@ network as the dev container had, so where the editor runs changes nothing for t
 - Code agents write is in the files the editor opens on the user's machine. The generated `.vscode` settings, which
   agents can't change, switch off what runs project code by itself, like test discovery. What the user starts still
   runs with their rights: review first, as ADR 0001 says.
-- An agent container can't publish ports, since it has no route out, so the shared forwarder of PostgreSQL also
-  publishes the Odoo and debugger ports of a restricted Odoo, on `127.0.0.1` only.
+- An agent container can't publish ports, since it has no route out, and Docker can't add published ports to a running
+  container. A small forwarder that lives as long as a restricted Odoo publishes its Odoo and debugger ports, on
+  `127.0.0.1` only. Recreating the shared forwarder of PostgreSQL to publish them instead would cut its connections.
 - The Claude Code extension starts Claude through a process wrapper, a setting VS Code only takes from the user's own
   settings, so one wrapper serves every window. It picks the agent container from the window's folder, and runs the
   extension's own Claude on the user's machine outside the multiverse, which the agent containers don't cover. The
