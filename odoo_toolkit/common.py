@@ -236,6 +236,12 @@ def get_config_file() -> Path:
     return Path(config_home) / "odoo-toolkit" / "config.toml"
 
 
+def get_state_dir() -> Path:
+    """Get the folder odoo-toolkit keeps its state in, in `$XDG_STATE_HOME` or `~/.local/state`."""
+    state_home = os.environ.get("XDG_STATE_HOME") or Path.home() / ".local" / "state"
+    return Path(state_home) / "odoo-toolkit"
+
+
 def write_file_atomically(path: Path, content: str) -> None:
     """Write a text file so that whatever reads it sees the old or the new content, never half of it.
 

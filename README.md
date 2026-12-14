@@ -58,6 +58,7 @@ $ otk [OPTIONS] COMMAND [ARGS]...
 | --------------------------------------- | ------------------------------------------------------------------------------------ |
 | [`otk dev run`](#otk-dev-run)     | Run Odoo for the current Odoo Multiverse version directory, in Docker.              |
 | [`otk dev shell`](#otk-dev-shell) | Open a shell in the Odoo container of the current Odoo Multiverse version directory. |
+| [`otk dev claude`](#otk-dev-claude) | Run Claude Code in the agent container of the current Odoo Multiverse version directory. |
 | [`otk dev stop`](#otk-dev-stop)   | Stop the Odoo containers started with `otk dev run`.                                 |
 | [`otk dev db`](#otk-dev-db)       | Start PostgreSQL and Mailpit, the services Odoo uses, without starting Odoo.        |
 | [`otk dev egress`](#otk-dev-egress) | Apply the allowed domains of the dev containers, and show what they were refused.  |
@@ -326,6 +327,30 @@ $ otk dev shell [OPTIONS]
 * `--pull`: Pull the latest image, even if you have one already.
 * `--platform <amd64|arm64>`: Use the image of this architecture. Defaults to the architecture of this machine.
 * `--help`: Show this message and exit.
+
+
+## `otk dev claude`
+
+**Run Claude Code in the agent container of the current Odoo Multiverse version directory.**
+
+Run this command anywhere inside your multiverse. Claude runs in the same folder, in the agent container of the version (`otk-<version>-agent`), which only reaches the allowed domains, and can't change what runs on your machine later. The container is created if needed, with the shared services, and the Claude sessions of a version share it. At the root of the multiverse, it uses the newest version, or the one you choose with `--version`. Outside the multiverse, it fails: there is no agent container to isolate Claude there.
+
+Claude Code comes read-only from the `otk-claude-code` volume, and doesn't update itself. This command installs the latest one at most once a day, and [`otk dev pull`](#otk-dev-pull) does it every time. Its instructions for the container are written by `otk` in its state folder (`~/.local/state/odoo-toolkit`, or in `$XDG_STATE_HOME`), and mounted read-only.
+
+### Usage
+
+```console
+$ otk dev claude [OPTIONS] [CLAUDE OPTIONS]
+$ otk dev claude --resume
+$ otk dev claude --version 18.0 -- --help
+```
+
+### Options
+
+* `--version <str>`: Run Claude in the agent container of this version, like `19.0`. Defaults to the version directory you are in, or the newest version of the multiverse at its root.
+* `--help`: Show this message and exit.
+
+Pass any other options on to Claude, like `--resume`, or after `--`, like `-- --help`.
 
 
 ## `otk dev stop`
