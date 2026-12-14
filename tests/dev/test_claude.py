@@ -52,6 +52,9 @@ class FakeDocker:
         self.installed = installed
         self.commands: list[list[str]] = []
         self.installs: list[tuple[str, str]] = []
+        # The versions of Claude Code in the volume, and the ones installed on request, like the extension's.
+        self.versions: set[str] = set()
+        self.version_installs: list[tuple[str, str, str]] = []
         self.services_started = 0
         self.images: list[str] = []
         monkeypatch.setattr(claude.subprocess, "run", self.run)
@@ -72,10 +75,15 @@ class FakeDocker:
         assert arch == "arm64"
         self.images.append(version.name)
 
-    def install_claude_code(self, image: str, *, arch: str) -> tuple[str, bool]:
+    def install_claude_code(self, image: str, *, arch: str, version: str | None = None) -> tuple[str, bool]:
         if self.install_fails:
             msg = "curl: (6) Could not resolve host: claude.ai"
             raise ClaudeCodeInstallError(msg)
+        if version:
+            self.version_installs.append((image, arch, version))
+            new = version not in self.versions
+            self.versions.add(version)
+            return version, new
         self.installs.append((image, arch))
         self.installed = True
         return "2.1.400", True
@@ -119,6 +127,10 @@ class FakeDocker:
                     running=True, labels=labels, image_id=self.image_id, network_id=self.network_id
                 )
                 self.containers[cmd[cmd.index("--name") + 1]] = container
+            case ["docker", "exec", name] if cmd[3:5] == ["test", "-x"]:
+                assert self.containers[name].running
+                version = cmd[5].removeprefix("/opt/claude-code/versions/")
+                return subprocess.CompletedProcess(cmd, 0 if version in self.versions else 1, "", "")
             case ["docker", "start", name]:
                 self.containers[name].running = True
             case ["docker", "rm", name]:

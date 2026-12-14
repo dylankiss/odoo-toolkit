@@ -4,15 +4,17 @@ import subprocess
 import sys
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Annotated, Any
+from typing import Annotated, Any, NoReturn
 
 from typer import Context, Exit, Option, Typer
 
 from odoo_toolkit.common import TransientProgress, print_error, print_warning
-from odoo_toolkit.mv.config import find_multiverse_dir, find_version_dir, get_current_dir
+from odoo_toolkit.multiverse_dirs import find_multiverse_dir, get_current_dir
+from odoo_toolkit.mv.config import find_version_dir
 from odoo_toolkit.versions import OdooVersion, get_versions, version_sort_key
 
 from .agent import (
+    CLAUDE_CODE_COMMAND,
     SPEC_LABEL,
     build_agent_run_command,
     build_agent_spec,
@@ -20,9 +22,17 @@ from .agent import (
     get_agent_container_name,
     get_spec_hash,
 )
-from .claude_code import ClaudeCodeInstallError, has_claude_code, install_claude_code, is_check_due, record_check
+from .claude_code import (
+    ClaudeCodeInstallError,
+    get_claude_code_path,
+    has_claude_code,
+    has_claude_code_version,
+    install_claude_code,
+    is_check_due,
+    record_check,
+)
 from .common import check_docker, ensure_image, get_image_id, get_network_id, start_services
-from .container import prepare_agent_container
+from .container import AgentContainerSpec, prepare_agent_container
 from .images import Arch, get_native_arch
 from .runtime import check_mountable, get_image_tag
 
@@ -48,7 +58,30 @@ def claude(
     is created if needed, and the Claude sessions of a version share it. Pass any other options on to Claude, like
     `otk dev claude --resume`, or after `--`, like `otk dev claude -- --help`.
     """
-    work_dir = get_current_dir()
+    start_claude(get_current_dir(), list(context.args), version=version)
+
+
+def start_claude(
+    work_dir: Path,
+    args: list[str],
+    *,
+    version: str | None = None,
+    extension: bool = False,
+    claude_code_version: str | None = None,
+) -> NoReturn:
+    """Run Claude Code in the agent container of a version, replacing this process, for you or the extension.
+
+    It makes sure the shared services and the agent container run first.
+
+    :param work_dir: The folder to run it in, inside the multiverse.
+    :param args: The arguments for Claude Code.
+    :param version: The Odoo version whose agent container to run it in, or None for the one of `work_dir`.
+    :param extension: Whether the Claude Code extension runs it, which passes on what it tells Claude in the
+        environment.
+    :param claude_code_version: The version of Claude Code to run, like the extension's `2.1.333`, installed first if
+        the volume doesn't have it. Otherwise, the latest one runs, checked for at most once a day.
+    :raises Exit: If it can't run.
+    """
     version_dir, odoo_version = _get_version_dir(work_dir, version)
     if problem := check_mountable(version_dir.parent):
         print_error(f"{problem}\n")
@@ -56,11 +89,26 @@ def claude(
     arch = get_native_arch()
     check_docker()
     ensure_image(odoo_version, build=False, arch=arch)
-    _update_claude_code(odoo_version, arch=arch)
+    if not claude_code_version:
+        _update_claude_code(odoo_version, arch=arch)
     start_services()
-    _ensure_agent_container(version_dir, arch=arch)
-    tty = is_terminal()
-    _exec(build_claude_command(version_dir.name, work_dir=work_dir, args=list(context.args), tty=tty, env=os.environ))
+    spec = _ensure_agent_container(version_dir, arch=arch)
+    claude_code = CLAUDE_CODE_COMMAND
+    if claude_code_version:
+        _ensure_claude_code_version(claude_code_version, odoo_version=odoo_version, arch=arch)
+        claude_code = get_claude_code_path(claude_code_version)
+    _exec(
+        build_claude_command(
+            version_dir.name,
+            work_dir=work_dir,
+            args=args,
+            tty=is_terminal(),
+            env=os.environ,
+            extension=extension,
+            container_env=spec.env.keys(),
+            claude_code=claude_code,
+        )
+    )
 
 
 def is_terminal() -> bool:
@@ -125,7 +173,26 @@ def _update_claude_code(version: OdooVersion, *, arch: Arch) -> None:
     record_check()
 
 
-def _ensure_agent_container(version_dir: Path, *, arch: Arch) -> None:
+def _ensure_claude_code_version(claude_code_version: str, *, odoo_version: OdooVersion, arch: Arch) -> None:
+    """Install a version of Claude Code, like the extension's, if the volume doesn't have it.
+
+    :param claude_code_version: The version of Claude Code, like `2.1.333`.
+    :param odoo_version: The Odoo version whose agent container runs, and whose image installs it.
+    :param arch: The architecture of the image.
+    :raises Exit: If installing it failed.
+    """
+    if has_claude_code_version(get_agent_container_name(odoo_version.name), claude_code_version):
+        return
+    try:
+        with TransientProgress() as progress:
+            progress.add_task(f"Installing Claude Code {claude_code_version}", total=None)
+            install_claude_code(get_image_tag(odoo_version), arch=arch, version=claude_code_version)
+    except ClaudeCodeInstallError as e:
+        print_error(f"Installing [b]Claude Code {claude_code_version}[/b] failed.", str(e))
+        raise Exit(1) from e
+
+
+def _ensure_agent_container(version_dir: Path, *, arch: Arch) -> AgentContainerSpec:
     """Make sure the agent container of a version runs, starting, creating or recreating it if needed.
 
     A stopped container is recreated when it's outdated: created with another specification, on a network that was
@@ -133,6 +200,7 @@ def _ensure_agent_container(version_dir: Path, *, arch: Arch) -> None:
     it would keep using, and keep on your machine. Everything of yours is in mounts and volumes. A running one is never
     recreated, since Claude or Odoo may run in it, and you're told.
 
+    :return: Its specification.
     :raises Exit: If it can't run.
     """
     version = version_dir.name
@@ -151,7 +219,7 @@ def _ensure_agent_container(version_dir: Path, *, arch: Arch) -> None:
                 f"The agent container [b]{name}[/b] runs an earlier setup, which is kept while it runs. It's recreated "
                 "once nothing runs in it anymore and it stopped, or after [b]otk dev stop[/b].\n"
             )
-            return
+            return spec
         subprocess.run(["docker", "rm", name], capture_output=True, check=False)
         # Only the container kept its build of the image, gigabytes of it, if that's an earlier one. A build another
         # container uses stays.
@@ -159,7 +227,7 @@ def _ensure_agent_container(version_dir: Path, *, arch: Arch) -> None:
             subprocess.run(["docker", "image", "rm", container.image_id], capture_output=True, check=False)
         container = None
     if container and container.running:
-        return
+        return spec
     if container:
         command = ["docker", "start", name]
     with TransientProgress() as progress:
@@ -169,6 +237,7 @@ def _ensure_agent_container(version_dir: Path, *, arch: Arch) -> None:
     if result.returncode and not ((container := _inspect(name)) and container.running):
         print_error(f"Starting the agent container [b]{name}[/b] failed.", result.stderr.strip())
         raise Exit(1)
+    return spec
 
 
 @dataclass(frozen=True)
@@ -222,7 +291,7 @@ def _is_outdated(container: _Container, *, spec_hash: str, image_id: str | None,
     )
 
 
-def _exec(command: list[str]) -> None:
+def _exec(command: list[str]) -> NoReturn:
     """Replace this process with the command, so the terminal and `Ctrl+C` behave as if you ran it yourself."""
     sys.stdout.flush()
     sys.stderr.flush()
