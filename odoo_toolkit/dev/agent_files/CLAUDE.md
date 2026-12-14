@@ -33,7 +33,8 @@ on the machine of the user each time Claude starts.
   What Git runs and where it finds its data is read-only, because it would run on the user's machine later: the config
   and the hooks of every repository, and the `.git` files of the worktrees. So `git config`, `git remote add` and
   setting an upstream fail, and Git can't write a config file. Don't create worktrees.
-- The `.devcontainer` and `.vscode` folders are read-only, because the editor on the user's machine runs them. `.venv`
-  is the Python environment of this container (`/venv/main`), not the one of the user's machine.
+- What the editor on the user's machine runs by itself is read-only, in every version: the `.devcontainer` and
+  `.vscode` folders, the `odools.toml` files of the Odoo language server, and `odoo/node_modules`. So `npm install`
+  fails there. `.venv` is the Python environment of this container (`/venv/main`), not the one of the user's machine.
 - Claude Code itself is read-only here, and doesn't update itself. The user updates it with `otk dev pull`.
   Don't look for a way around any of these limits: ask the user to run what you can't.

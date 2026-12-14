@@ -337,6 +337,17 @@ Run this command anywhere inside your multiverse. Claude runs in the same folder
 
 Claude Code comes read-only from the `otk-claude-code` volume, and doesn't update itself. This command installs the latest one at most once a day, and [`otk dev pull`](#otk-dev-pull) does it every time. Its instructions for the container are written by `otk` in its state folder (`~/.local/state/odoo-toolkit`, or in `$XDG_STATE_HOME`), and mounted read-only.
 
+What Claude writes is in the files Visual Studio Code opens on your machine. So what the editor runs by itself is read-only in every agent container, for every version, and created empty first when it's missing:
+
+- the Git config and hooks of every repository,
+- the `.vscode` folders,
+- the `odools.toml` files of the Odoo language server, in the version directories and the multiverse, which say what Python and TypeScript server (`tsserver`) it runs,
+- `odoo/node_modules`, which has that TypeScript server and the ESLint the ESLint extension loads.
+
+The `.vscode` settings of [`otk mv setup`](#otk-mv-setup) switch off what would run project code by itself: test discovery and automatic tasks. They also stop the XML extension from downloading what a file refers to, which could carry data out. Run `otk mv setup --update-config` to get these settings in a multiverse you set up before.
+
+The other recommended extensions only run what the agent container can't change: Ruff and Python use the `.venv` of your machine, which is hidden in the container, and GitLens runs Git. One thing still runs repository code: the ESLint extension runs the ESLint configuration of a repository (like an `.eslintrc.js` in any folder) when you open or type in a JavaScript file, once you've allowed it to. Review changes to the ESLint configuration before you open JavaScript files, or turn the extension off (`"eslint.enable": false`). What you start yourself, like tests, `F5` or a task, runs with your rights: review it first.
+
 The agent container stops by itself once nothing has run in it for 15 minutes, like after you closed the last Claude session, or the last Visual Studio Code window that uses it. A Claude conversation that waits for you counts as running. [`otk dev stop`](#otk-dev-stop) stops it right away. When it starts again, it's recreated if it's outdated: when its specification changed (like your `claude_mounts`), after the shared network was replaced, or after a newer image was pulled, whose earlier build is then removed. A running one is never recreated, and you're told it will be once it stopped. Everything of yours is in mounts and volumes.
 
 Configure the agent containers of a multiverse in the `[agent_container]` table of its `multiverse.toml`:
