@@ -64,7 +64,7 @@ def test_code_opens_a_named_version_with_a_profile(
     ]
 
 
-def test_code_opens_the_dev_container_of_a_version(
+def test_code_opens_a_version_on_your_machine_even_with_an_old_dev_container(
     multiverse_dir: Path,
     code_calls: list[list[str]],
     monkeypatch: pytest.MonkeyPatch,
@@ -75,13 +75,10 @@ def test_code_opens_the_dev_container_of_a_version(
     (version_dir / ".devcontainer" / "devcontainer.json").write_text("{}")
 
     assert CliRunner().invoke(app, ["code", "19.0", "-p", "Odoo"]).exit_code == 0
-    assert CliRunner().invoke(app, ["code", "19.0", "--local"]).exit_code == 0
+    # `--local` is gone, since every version opens on your machine.
+    assert CliRunner().invoke(app, ["code", "19.0", "--local"]).exit_code == 2
 
-    host_path = str(version_dir).encode().hex()
-    assert code_calls == [
-        ["/bin/code", "--profile", "Odoo", "--folder-uri", f"vscode-remote://dev-container+{host_path}{version_dir}"],
-        ["/bin/code", str(version_dir)],
-    ]
+    assert code_calls == [["/bin/code", "--profile", "Odoo", str(version_dir)]]
 
 
 def test_code_needs_a_known_version_and_the_code_command(

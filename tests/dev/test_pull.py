@@ -112,7 +112,7 @@ def test_pull_updates_the_images_you_have(monkeypatch: pytest.MonkeyPatch) -> No
     assert "docker19-arm64" not in result.output
     assert "dylankiss/odoo-dev:docker19-arm64" not in docker.inspected
     assert "Updated: dylankiss/odoo-dev:19.0, axllent/mailpit:v1.27" in result.output
-    assert "rebuild your dev containers" in result.output
+    assert "stop your agent containers" in result.output
     # The earlier build of a service goes, while the one of an Odoo image is removed when it's pulled.
     assert docker.removed == [("axllent/mailpit:v1.27", "old")]
     # The services aren't running, so they aren't started.
@@ -126,7 +126,7 @@ def test_pull_recreates_the_running_services_whose_image_changed(monkeypatch: py
 
     assert result.exit_code == 0, result.output
     assert docker.started == [True]
-    assert "rebuild your dev containers" not in result.output
+    assert "stop your agent containers" not in result.output
 
 
 def test_pull_says_when_everything_is_up_to_date(monkeypatch: pytest.MonkeyPatch) -> None:

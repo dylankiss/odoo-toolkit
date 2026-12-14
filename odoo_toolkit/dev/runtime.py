@@ -29,7 +29,7 @@ DB_HOST = "otk-postgres"
 # What publishes PostgreSQL on your machine and on the open network, since PostgreSQL itself has no route out.
 DB_FORWARD_HOST = "otk-postgres-forward"
 SMTP_HOST = "otk-mailpit"
-# The network of the dev containers, which has no route out, and the proxy on it and the open network that only lets
+# The network of the agent containers, which has no route out, and the proxy on it and the open network that only lets
 # the allowed domains through.
 DEV_NETWORK = "otk-dev"
 EGRESS_HOST = "otk-egress"
@@ -51,10 +51,10 @@ VOLUMES = {
     "otk-filestore": f"{HOME}/.local/share/Odoo",
     "otk-pycache": f"{HOME}/.cache/pycache",
 }
-# Where Claude Code keeps its login in a dev container: a volume of its own, so your login on your machine stays out.
+# Where Claude Code keeps its login in an agent container: a volume of its own, so your login on your machine stays out.
 # The Odoo containers don't get it.
 CLAUDE_DIR = f"{HOME}/.claude"
-DEVCONTAINER_VOLUMES = {**VOLUMES, "otk-claude": CLAUDE_DIR}
+AGENT_VOLUMES = {**VOLUMES, "otk-claude": CLAUDE_DIR}
 # Where your SSH agent is available in the container, for Odoo modules that run Git commands.
 SSH_AGENT_SOCKET = "/run/otk-ssh-agent.sock"
 ORBSTACK_SSH_AGENT = "/run/host-services/ssh-auth.sock"

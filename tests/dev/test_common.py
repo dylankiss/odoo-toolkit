@@ -215,7 +215,7 @@ def test_check_docker_says_why_docker_cant_be_reached(
         dev_common.check_docker()
 
     output = " ".join(capsys.readouterr().err.split())
-    # Docker's own reason, and that a dev container has no Docker.
+    # Docker's own reason, and that an agent container has no Docker.
     assert "Cannot connect to the Docker daemon" in output
     assert "run it in a terminal on your machine" in output
 

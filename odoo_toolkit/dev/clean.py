@@ -14,7 +14,8 @@ from .runtime import RUN_LABEL
 
 app = Typer()
 
-# The dev containers `otk mv setup --devcontainer` configures, like `otk-19.0-dev`.
+# The dev containers of before 6.0.0, like `otk-19.0-dev`, which Visual Studio Code created from the configuration
+# `otk mv setup --devcontainer` wrote. The editor runs on your machine now, so they're only leftovers.
 DEV_CONTAINER_NAME = r"^otk-.+-dev$"
 SIZE_PATTERN = re.compile(r"^([\d.]+)\s*([kMGT]?)B$")
 SIZE_UNITS = {"": 1, "k": 1000, "M": 1000**2, "G": 1000**3, "T": 1000**4}
@@ -37,8 +38,8 @@ def clean(
 ) -> None:
     """Remove :broom: the Docker containers and images of this toolkit that only take space.
 
-    That's the stopped dev containers, which Visual Studio Code creates again when you open their version, and the
-    earlier builds of the Odoo images that nothing uses anymore. Running containers, the current images, and your
+    That's the stopped dev containers of before 6.0.0, which the agent containers replace, the stopped Odoo
+    containers, and the earlier builds of the Odoo images that nothing uses anymore. Running containers, the current images, and your
     databases, filestores and logins, which are in volumes, stay.
     """
     print_command_title(":broom: Clean Up Docker")
@@ -73,7 +74,7 @@ def find_leftovers() -> list[Leftover]:
     """
     containers: dict[str, Leftover] = {}
     for kind, name_filter in (
-        ("Dev container", f"name={DEV_CONTAINER_NAME}"),
+        ("Old dev container", f"name={DEV_CONTAINER_NAME}"),
         ("Odoo container", f"label={RUN_LABEL}"),
     ):
         for status in ("exited", "created"):
