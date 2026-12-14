@@ -24,7 +24,7 @@ from typing import Any, cast
 import requests
 from typer import Exit
 
-from odoo_toolkit.common import HTTP_HEADERS, print_error
+from odoo_toolkit.common import HTTP_HEADERS, print_error, print_warning
 from odoo_toolkit.git_cli import Git, GitError
 
 CONFIG_FILE = "multiverse.toml"
@@ -160,59 +160,102 @@ def get_code_profile(multiverse_dir: Path) -> str | None:
     return profile if isinstance(profile, str) else None
 
 
-def get_devcontainer_extras(multiverse_dir: Path) -> tuple[list[str], dict[str, Any]]:
-    """Get the extensions and settings your dev containers get on top of the standard ones.
-
-    They are the `extensions` and `settings` in the `[devcontainer]` table of `multiverse.toml`:
-
-    ```toml
-    [devcontainer]
-    extensions = ["streetsidesoftware.code-spell-checker"]
-
-    [devcontainer.settings]
-    "cSpell.allowCompoundWords" = true
-    ```
-
-    :param multiverse_dir: The multiverse directory.
-    :return: The extensions and the settings, which are empty if there are none.
-    """
-    table = _read_config_or_nothing(multiverse_dir).get("devcontainer")
-    values = cast("dict[str, Any]", table) if isinstance(table, dict) else {}
-    extensions = values.get("extensions")
-    settings = values.get("settings")
-    return (
-        [extension for extension in cast("list[Any]", extensions) if isinstance(extension, str)]
-        if isinstance(extensions, list)
-        else [],
-        cast("dict[str, Any]", settings) if isinstance(settings, dict) else {},
-    )
-
-
-# The folders of your Claude Code configuration a dev container gets read-only. Not the ones with hooks, your login or
-# your conversations.
+# The folders of your Claude Code configuration an agent container gets read-only. Not the ones with hooks, your login
+# or your conversations.
 CLAUDE_MOUNTS = ("agents", "commands", "output-styles", "plugins", "skills")
+# How long an agent container keeps running once nothing runs in it anymore, in seconds.
+DEFAULT_IDLE_STOP = 15 * 60
+# A duration, like `15m`, `90s` or `1h30m`.
+DURATION_PATTERN = re.compile(r"(?:(?P<h>\d+)h)?(?:(?P<m>\d+)m)?(?:(?P<s>\d+)s)?")
+AGENT_CONTAINER_TABLE = "agent_container"
+# What the `[agent_container]` table was called when the editor ran in a dev container.
+DEVCONTAINER_TABLE = "devcontainer"
 
 
-def get_devcontainer_claude_mounts(multiverse_dir: Path) -> list[str]:
-    """Get the folders of your Claude Code configuration to mount read-only in the dev containers.
+@dataclass(frozen=True)
+class AgentContainerConfig:
+    """What `multiverse.toml` configures of the agent containers."""
 
-    All of `CLAUDE_MOUNTS`, unless `claude_mounts` in the `[devcontainer]` table of `multiverse.toml` lists fewer. An
-    empty list mounts none:
+    # The folders of your Claude Code configuration to mount read-only.
+    claude_mounts: list[str]
+    # How long an agent container keeps running once nothing runs in it anymore, in seconds, or `0` to keep it running.
+    idle_stop: int
+
+
+def get_agent_container_config(multiverse_dir: Path) -> AgentContainerConfig:
+    """Get the configuration of the agent containers: the `[agent_container]` table of `multiverse.toml`.
 
     ```toml
-    [devcontainer]
+    [agent_container]
+    # All of `CLAUDE_MOUNTS` by default. An empty list mounts none, and names that can't be mounted are ignored.
     claude_mounts = ["skills", "plugins"]
+    # `15m` by default, like `90s` or `1h30m`. `0` keeps it running.
+    idle_stop = "30m"
     ```
 
+    A `[devcontainer]` table, its name before 6.0.0, is still read, with a warning.
+
     :param multiverse_dir: The multiverse directory.
-    :return: The folders. Names that can't be mounted are ignored.
+    :return: The configuration, with the defaults for what isn't configured, or is invalid, with a warning.
     """
-    table = _read_config_or_nothing(multiverse_dir).get("devcontainer")
+    config = _read_config_or_nothing(multiverse_dir)
+    table = config.get(AGENT_CONTAINER_TABLE)
+    if table is not None and DEVCONTAINER_TABLE in config:
+        _warn_once(
+            f"[b]\\[{DEVCONTAINER_TABLE}][/b] in [u]{multiverse_dir / CONFIG_FILE}[/u] is ignored, since there is an "
+            f"[b]\\[{AGENT_CONTAINER_TABLE}][/b] table. Remove it.",
+        )
+    if table is None and (table := config.get(DEVCONTAINER_TABLE)) is not None:
+        _warn_once(
+            f"Rename [b]\\[{DEVCONTAINER_TABLE}][/b] to [b]\\[{AGENT_CONTAINER_TABLE}][/b] in "
+            f"[u]{multiverse_dir / CONFIG_FILE}[/u]: the dev container is gone, and the old name stops working in the "
+            "next major release.",
+        )
+        if isinstance(table, dict) and {"extensions", "settings"} & table.keys():
+            _warn_once(
+                f"The [b]extensions and settings[/b] of [b]\\[{DEVCONTAINER_TABLE}][/b] in "
+                f"[u]{multiverse_dir / CONFIG_FILE}[/u] are ignored, since Visual Studio Code runs on your machine "
+                "now. Remove them.",
+            )
     values = cast("dict[str, Any]", table) if isinstance(table, dict) else {}
     names = values.get("claude_mounts")
-    if not isinstance(names, list):
-        return list(CLAUDE_MOUNTS)
-    return [name for name in CLAUDE_MOUNTS if name in cast("list[Any]", names)]
+    claude_mounts: list[str] = (
+        [name for name in CLAUDE_MOUNTS if name in cast("list[Any]", names)]
+        if isinstance(names, list)
+        else list(CLAUDE_MOUNTS)
+    )
+    idle_stop = DEFAULT_IDLE_STOP
+    if "idle_stop" in values:
+        parsed = _parse_duration(values["idle_stop"])
+        if parsed is None:
+            _warn_once(
+                f'[b]idle_stop[/b] in [u]{multiverse_dir / CONFIG_FILE}[/u] must be a duration like [b]"15m"[/b], '
+                '[b]"1h30m"[/b] or [b]0[/b] to keep the agent containers running, so they stop after '
+                f"{DEFAULT_IDLE_STOP // 60} minutes.",
+            )
+        else:
+            idle_stop = parsed
+    return AgentContainerConfig(claude_mounts=claude_mounts, idle_stop=idle_stop)
+
+
+def _parse_duration(value: object) -> int | None:
+    """Parse a duration like `15m`, `90s`, `1h30m`, or `0`, into seconds, or get None if it's invalid."""
+    if value in {0, "0"}:
+        return 0
+    if not isinstance(value, str) or not value or not (match := DURATION_PATTERN.fullmatch(value.strip())):
+        return None
+    return int(match["h"] or 0) * 3600 + int(match["m"] or 0) * 60 + int(match["s"] or 0)
+
+
+# The warnings already shown, since the configuration is read once per version directory by some commands.
+_warned: set[str] = set()
+
+
+def _warn_once(message: str) -> None:
+    """Show a warning, unless it was shown already."""
+    if message not in _warned:
+        _warned.add(message)
+        print_warning(message + "\n")
 
 
 def get_configured_repos(multiverse_dir: Path) -> list[str]:

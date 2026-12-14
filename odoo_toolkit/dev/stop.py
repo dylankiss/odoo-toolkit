@@ -11,6 +11,7 @@ from odoo_toolkit.common import (
 )
 from odoo_toolkit.mv.config import find_version_dir
 
+from .agent import AGENT_ROLE
 from .common import check_docker, get_run_containers, stop_services
 
 app = Typer()
@@ -31,19 +32,23 @@ def stop(
         ),
     ] = False,
 ) -> None:
-    """Stop :stop_sign: the Odoo containers started with `otk dev run`.
+    """Stop :stop_sign: the Odoo containers started with `otk dev run`, and the agent containers.
 
-    Inside a multiverse version directory, this stops the Odoo containers of that version. Elsewhere, it stops all of
-    them. Your shells and `otk po export` servers keep running. Your databases and filestores stay, so you can continue
+    Inside a multiverse version directory, this stops the Odoo and agent containers of that version. Elsewhere, it
+    stops all of them. Stopping an agent container ends the Claude sessions in it. Your shells and `otk po export`
+    servers keep running. Your databases and filestores stay, so you can continue
     where you left off.
     """
     print_command_title(":stop_sign: Stop Odoo")
     check_docker()
     version_dir = find_version_dir()
     version = None if include_services or not version_dir else version_dir.name
-    containers = get_run_containers(version, role=None if include_services else "run")
-    if port:
-        containers = [name for name in containers if name.endswith(f"-{port}")]
+    if include_services:
+        containers = get_run_containers(version, role=None)
+    elif port:
+        containers = [name for name in get_run_containers(version) if name.endswith(f"-{port}")]
+    else:
+        containers = get_run_containers(version) + get_run_containers(version, role=AGENT_ROLE)
     if containers:
         result = subprocess.run(["docker", "stop", *containers], capture_output=True, text=True, check=False)
         if result.returncode:
@@ -51,7 +56,7 @@ def stop(
             raise Exit(1)
         print_success(f"Stopped [b]{'[/b], [b]'.join(containers)}[/b].")
     else:
-        print_success("No Odoo container is running" + (f" for [b]{version}[/b]." if version else "."))
+        print_success("No Odoo or agent container is running" + (f" for [b]{version}[/b]." if version else "."))
     if include_services:
         if error := stop_services():
             print_error("Stopping PostgreSQL, Mailpit and pgAdmin failed.", error)
