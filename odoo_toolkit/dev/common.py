@@ -54,13 +54,9 @@ def check_docker() -> None:
 
     :raises Exit: If it isn't.
     """
-    # A container, like a dev container, has no Docker by design: the commands run on your machine.
+    # A container usually has no Docker: the commands run on your machine.
     in_container = Path("/.dockerenv").exists() or bool(os.environ.get("REMOTE_CONTAINERS"))
-    where = (
-        " This looks like a container, like a dev container: run it in a terminal on your machine."
-        if in_container
-        else ""
-    )
+    where = " This looks like a container: run it in a terminal on your machine." if in_container else ""
     if not shutil.which("docker"):
         print_error(f"This command needs Docker: https://docs.docker.com/get-started/get-docker/{where}\n")
         raise Exit(1)
@@ -242,8 +238,7 @@ def get_image_id(image: str) -> str | None:
 def remove_replaced_image(image: str, previous_id: str | None) -> None:
     """Remove the build an image pointed to before a pull, which now only takes space.
 
-    A build that a container still uses stays. Opening a stopped dev container created from it removes both, and
-    `otk dev clean` removes the rest once their containers are gone.
+    A build that a container still uses stays, and `otk dev clean` removes it once its containers are gone.
 
     :param image: The image, like `dylankiss/odoo-dev:19.0`.
     :param previous_id: Its ID before the pull, or None if it wasn't there.

@@ -361,7 +361,7 @@ $ otk dev stop [OPTIONS]
 > Odoo leaves the connection settings you don't pass to PostgreSQL's client library, which reads these variables. If you also run another PostgreSQL on your machine, the tools then connect to this one by default.
 
 > [!NOTE]
-> Images are pulled once and then kept, so a rebuilt image goes unnoticed. At most once a day per image, `otk dev run`, `otk dev shell` and `otk dev db` compare your Odoo image and the images of these services with Docker Hub, and tell you when there is a newer build, with the command to get it (`--pull`). [`otk dev pull`](#otk-dev-pull) gets the newer builds of all your images at once. A dev container keeps using the image it was created from, so rebuild it after pulling. Images you built yourself are skipped, and nothing is checked in scripts, in CI, or with `OTK_NO_UPDATE_CHECK` set.
+> Images are pulled once and then kept, so a rebuilt image goes unnoticed. At most once a day per image, `otk dev run`, `otk dev shell` and `otk dev db` compare your Odoo image and the images of these services with Docker Hub, and tell you when there is a newer build, with the command to get it (`--pull`). [`otk dev pull`](#otk-dev-pull) gets the newer builds of all your images at once. Images you built yourself are skipped, and nothing is checked in scripts, in CI, or with `OTK_NO_UPDATE_CHECK` set.
 
 ### Usage
 
@@ -402,7 +402,7 @@ $ otk dev egress [OPTIONS]
 
 That's the Odoo image of every version you used, and the images of the shared services. The services that are running are recreated from their new image, which keeps their data. The earlier builds are removed, unless a container still uses them. Images you built yourself (with `--build`) stay as they are.
 
-Odoo servers that are running and dev containers keep the image they started from: restart them, and rebuild the dev containers, to use the new one.
+Odoo servers that are running keep the image they started from: restart them to use the new one.
 
 ### Usage
 
@@ -418,9 +418,9 @@ $ otk dev pull [OPTIONS]
 
 **Remove the Docker containers and images of this toolkit that only take space.**
 
-That's the stopped dev containers, which Visual Studio Code creates again when you open their version, and the earlier builds of the Odoo images that nothing uses anymore. Running containers, the current images, and your databases, filestores and logins, which are in volumes, stay. It shows what it found and its size, and asks before removing anything.
+That's the dev containers of before 6.0.0, the stopped Odoo containers, and the earlier builds of the Odoo images that nothing uses anymore. Running containers, the current images, and your databases and filestores, which are in volumes, stay. It shows what it found and its size, and asks before removing anything.
 
-Pulling a newer image with `--pull` or `otk dev pull` already removes the earlier build, unless a container still uses it. A stopped dev container that does is removed with that build when you open its version again, so it gets the newer image. Run this command now and then to remove what's left.
+Pulling a newer image with `--pull` or `otk dev pull` already removes the earlier build, unless a container still uses it. Run this command now and then to remove what's left.
 
 ### Usage
 
@@ -758,11 +758,11 @@ The command will basically do the following:
 
    It also installs `typescript@6` (not saved in Odoo's `package.json`), because the Odoo language server needs `tsserver` for JavaScript and only looks for it on the `PATH`. TypeScript 7 has no `tsserver` anymore, so it stays on 6.
 
-   Then write `odools.toml`, the configuration of the Odoo language server: the `.venv` interpreter, the paths of `odoo` and every addons repository (relative to the workspace folder, so it works in a dev container too, and the server doesn't have to search the version directory for them), and the `tsserver` that was just installed.
+   Then write `odools.toml`, the configuration of the Odoo language server: the `.venv` interpreter, the paths of `odoo` and every addons repository (relative to the workspace folder, so the server doesn't have to search the version directory for them), and the `tsserver` that was just installed.
 
 7. Write a `ruff.toml` that extends the rules of `odoo` for the other repositories, and link Odoo's [skills](#otk-mv-setup) into `.claude/skills`.
 
-8. Write the [Visual Studio Code configuration](odoo_toolkit/multiverse_config/.vscode) in each version's `.vscode` directory: recommended extensions, settings using the version's `.venv`, and tasks and debug configurations to run Odoo with [`otk dev run`](#otk-dev-run), where `F5` runs it with the debugger. With `--devcontainer`, also write the [dev container](#dev-container) configuration.
+8. Write the [Visual Studio Code configuration](odoo_toolkit/multiverse_config/.vscode) in each version's `.vscode` directory: recommended extensions, settings using the version's `.venv`, and tasks and debug configurations to run Odoo with [`otk dev run`](#otk-dev-run), where `F5` runs it with the debugger.
 
 After all that is done, your directory structure should look like this with the default repositories selected:
 
@@ -796,38 +796,11 @@ After all that is done, your directory structure should look like this with the 
 
 Open a version directory (like `code <multiverse-folder>/19.0`) in your editor to work on that version.
 
-### Dev Container
+### Claude Code
 
-With `--devcontainer`, every version directory gets a [dev container](https://containers.dev) configuration. Open the version in Visual Studio Code and run **Dev Containers: Reopen in Container**. The window, its extensions and any AI agent in it then only see your multiverse directory (mounted at the same path as on your machine): not your home folder, SSH keys or Git credentials.
+Odoo's skills (the `skills/` folder of the Odoo repository: guidelines, review, security and git conventions) are linked into `.claude/skills` of every version directory, so Claude Code finds them there. It is a link to the repository, so they are the ones of the checked out branch, and nothing is copied. Only the newest versions have a `skills/` folder, so an older version links to the skills of the newest version that has them, until it has its own.
 
-- Opening the container starts the shared services (`otk dev db`), since it joins their network. If the container is stopped and was created from an earlier build of its image, opening it creates it again from the current one and removes the earlier build. What you changed outside the multiverse and the volumes, like what you installed with `pip install --user`, goes with it. Odoo starts from the **Odoo (container): run and debug** launch configuration, because `otk dev run` needs Docker.
-- The terminal is zsh with [Oh My Zsh](https://ohmyz.sh). To keep bash, set `"terminal.integrated.defaultProfile.linux" = "bash"` under `[devcontainer.settings]` in `multiverse.toml`, as shown below.
-- Git works in the container, Source Control included: you can stage, commit, stash and switch branches. It can't fetch, pull or push, since it has no credentials and no route to your Git hosts: do those from your machine.
-- The `.devcontainer` and `.vscode` folders are read-only in the container, because they hold what runs on your machine later (like tasks and the dev container's own configuration). The `.venv` of your machine is hidden: it is built for your machine, so it can't run in the container, and anything in it would run on your machine later. The container has an empty one in memory instead, which links to the image's own Python environment (`/venv/main`), so tools that look for `.venv` find a working interpreter. So is what Git runs and where it finds it, in every repository, since a Git hook, alias or `core.fsmonitor` setting would run the next time you use Git on your machine: the config and the hooks of the bare repositories in `.worktree-source`, which the worktrees of all versions share, and of the `.git` folders of the other repositories, and the files that lead Git to them (the `.git` file of a worktree, and `commondir` and `config.worktree` in its Git data). So `git config`, `git remote add` and setting an upstream fail in the container: run them on your machine. The container keeps seeing a config file as it was when it started, until it restarts, since Git replaces the file when it changes it. Change all of these from your machine, for example with `otk mv setup --update-config`, which also covers repositories you add later.
-- Everything else in the multiverse can be read and changed in the container, and it can reach the databases of `otk dev`. PostgreSQL itself has no route out, because its superuser (`postgres`, which anything that reaches it can connect as) can make it run programs: it is only on networks without one, and a small forwarder (`otk-postgres-forward`) publishes it on your machine and on the open network, so Odoo containers, pgAdmin and your tools connect as before. Don't keep secrets or data you can't share in your multiverse or those databases if you use AI agents.
-- Claude Code in the container gets instructions on how it works (the source layout, how to start Odoo, the services, and the limits above) from a read-only `CLAUDE.md` that `--update-config` writes in the `.devcontainer` folder. Your own `CLAUDE.md` in the repositories still applies. Its own permission prompts still apply: don't run it in a mode that skips them.
-- The dev container has no route out. It is on a network (`otk-dev`) that only PostgreSQL, Mailpit and a proxy are on, and the proxy (`otk-egress`, a Squid in the shared services) is the only one that also reaches the internet, and only for the domains you allow. This limits everything in the container, Claude Code, Odoo started there and the terminal alike, and what ignores the proxy settings (like a tool that doesn't read `HTTPS_PROXY`) gets no connection at all, and no DNS either. Odoo containers of [`otk dev run`](#otk-dev-run) don't use this network and keep full access, so run Odoo with internet there, and debug it from a window on your machine (`F5` with `otk dev run`), not from the dev container.
-- The domains are `allowed_domains` in a `[devcontainer]` table of your odoo-toolkit configuration file (`~/.config/odoo-toolkit/config.toml`, or in `$XDG_CONFIG_HOME`), which every dev container of yours shares. The first time `otk dev db` or `otk dev egress` runs, it writes the default list into this file for you to edit, unless it already has one. odoo-toolkit doesn't change it afterwards, so add any host it starts to need yourself. The list replaces the default one: Anthropic's hosts for Claude Code, what Visual Studio Code needs to install its server and extensions, and Odoo's own hosts for its documentation and services (like `www.odoo.com` and `iap.odoo.com`, but not `*.odoo.com`, which includes every Odoo Online database, and anyone can create one). Only HTTPS goes through. The dev container also turns off what would only try to reach hosts the proxy refuses anyway: the built-in Copilot features (`chat.disableAIFeatures`), GitLens' AI features and telemetry. You can change those under `[devcontainer.settings]` in `multiverse.toml`. Add what you need, like PyPI or GitHub, then run [`otk dev egress`](#otk-dev-egress), which applies the list right away and shows the domains the proxy recently refused, so you know what to add. `otk dev egress --check` proves the container is closed: from a throwaway container on the same network, it tries to reach the internet directly (which must fail, DNS included) and through the proxy (refused domains must fail, allowed ones must work), and that PostgreSQL can't reach the internet from inside its own container. `*.github.com` allows `github.com` and its subdomains. Removing a domain restarts the proxy, which cuts the connections open to it, and the proxy never tunnels to a private address (like another container or your own network), whatever an allowed name resolves to. Names that aren't domains are left out, and a configuration file with a syntax error allows no domain at all, so a mistake never allows more than you meant.
-
-  ```toml
-  [devcontainer]
-  allowed_domains = ["api.anthropic.com", "claude.ai", "platform.claude.com", "pypi.org", "files.pythonhosted.org"]
-  ```
-- Anything a container can reach is a way to send data out: be careful with hosts anyone can publish on, like GitHub or cloud storage. And no network rule covers code that Claude wrote and you run elsewhere, like an Odoo started with `otk dev run`: review it first. Claude Code's own connection to Anthropic carries what it reads.
-- Odoo's skills (the `skills/` folder of the Odoo repository: guidelines, review, security and git conventions) are linked into `.claude/skills` of every version directory by `otk mv setup`, so Claude Code finds them there, natively or in a dev container. It is a link to the repository, so they are the ones of the checked out branch, and nothing is copied. Only the newest versions have a `skills/` folder, so an older version links to the skills of the newest version that has them, until it has its own.
-- Only windows opened in the container are isolated, not agents you start from a terminal on your machine.
-- Visual Studio Code shares your Git config and credential helper with every dev container, which a project can't turn off. Add `"dev.containers.gitCredentialHelperConfigLocation": "none"` to your user settings to keep your GitHub login out. Add `"dev.containers.copyGitConfig": false` as well, unless you've checked that your `~/.gitconfig` holds no secrets, like a token in `url.*.insteadOf` or `http.extraHeader`, which the container could use to reach GitHub.
-- Extensions and settings you want in the dev containers of this multiverse, like a spell checker, go in a `[devcontainer]` table in `multiverse.toml`, which `--update-config` applies. Extensions you want in every dev container go in the `dev.containers.defaultExtensions` user setting.
-
-  ```toml
-  [devcontainer]
-  extensions = ["streetsidesoftware.code-spell-checker"]
-
-  [devcontainer.settings]
-  "cSpell.allowCompoundWords" = true
-  ```
-- Your Claude Code skills, agents, commands, output styles and plugins are available in the container, read-only: it can use them but not change them. `--update-config` mounts the ones that exist in your Claude Code configuration folder (`~/.claude`, or `CLAUDE_CONFIG_DIR`). Your plugins are a read-only [seed](https://code.claude.com/docs/en/plugins/org.md#seed-containers-and-ci) the container's own plugins folder is kept apart from, and the plugins you enabled in your user settings are enabled in the container through a read-only managed settings file in the `.devcontainer` folder. That is all the container gets of your settings: not the rest of them, your hooks, login or conversations. Plugins, and the hooks or MCP servers they bring, run in the container. To mount fewer, list them in `claude_mounts` in the `[devcontainer]` table of `multiverse.toml`, like `claude_mounts = ["skills"]`, or use `claude_mounts = []` for none.
-- Claude Code is installed, but your login on your machine stays out. Log in once in the container: it's kept in the `otk-claude` volume, which all your dev containers share, so it survives rebuilds.
+The toolkit doesn't isolate AI agents. To sandbox Claude Code, in the multiverse and everywhere else, use [claude-sandbox](https://github.com/dylankiss/claude-sandbox). Before 6.0.0, `--devcontainer` wrote a dev container configuration in every version directory: `--update-config` removes it, keeping the files you added there, and [`otk dev clean`](#otk-dev-clean) removes the old containers.
 
 ### Usage
 
@@ -844,12 +817,11 @@ $ otk mv setup -b 18.0 -b 19.0 -b master -r odoo -r enterprise -r upgrade -r upg
 * `-b, --branches <list[str]>`: The Odoo versions to set up, like `19.0` or `saas-19.2`. Defaults to the ones already set up, or every supported version for a new multiverse.
 * `-r, --repositories <list[str]>`: The repositories to set up, like `odoo`, or `odoo-ps/psbe-internal` for another GitHub owner. Defaults to the ones already set up, or `odoo`, `enterprise`, `design-themes`, `upgrade` and `upgrade-util` for a new multiverse, plus the ones in `multiverse.toml`. A repository the toolkit doesn't know, like the one above, is only set up again later if it has a `[repos.<name>]` table there.
 * `-d, --multiverse-dir <path>`: The directory to set up the multiverse in. Defaults to this directory.
-* `--update-config`: Overwrite the configuration files of every version, like the Visual Studio Code and dev container ones, to get the latest from the toolkit. The Python virtual environments are kept.
+* `--update-config`: Overwrite the configuration files of every version, like the Visual Studio Code ones, to get the latest from the toolkit, and remove the dev container configuration it wrote before 6.0.0. The Python virtual environments are kept.
 * `--reset-config`: Recreate the Python virtual environments as well as overwriting the configuration files of every version.
 * `--vscode / --no-vscode`: Write the Visual Studio Code configuration in each version directory.  [default: `vscode`]
-* `--devcontainer / --no-devcontainer`: Write a dev container configuration in each version directory, to open it in Visual Studio Code in a container that only sees your multiverse, for example to keep AI agents away from the rest of your machine. Versions that already have one keep it up to date, unless you pass `--no-devcontainer`.
 * `--branch-suffix <str>`: The suffix of your own branches on the `dev` remote, like `abcd` for `master-fix-xyz-abcd`. It's remembered for later commands. Defaults to the remembered one, or else the part of your Git email before the `@`.
-* `--full-history`: Download the file contents of the whole history of the versioned repositories, so `git blame` works offline, like in a dev container. It needs several gigabytes more disk space and time than the default partial clones. Repositories that are partial already are completed, which only downloads what they miss with Git 2.49 or newer, and everything again with older versions.
+* `--full-history`: Download the file contents of the whole history of the versioned repositories, so `git blame` works offline. It needs several gigabytes more disk space and time than the default partial clones. Repositories that are partial already are completed, which only downloads what they miss with Git 2.49 or newer, and everything again with older versions.
 * `--help`: Show this message and exit.
 
 ## `otk mv reset`
@@ -960,7 +932,7 @@ $ otk mv cleanup [OPTIONS]
 
 Open a version directory of your multiverse in Visual Studio Code, like `otk code 19.0`.
 
-Run it anywhere inside your multiverse. Without a version, it opens the version directory you are in. If the version has a [dev container](#otk-mv-setup) (from `otk mv setup --devcontainer`), it opens in it. With a [profile](https://code.visualstudio.com/docs/configure/profiles), the window always has your extensions and settings for Odoo, so you don't have to associate every version directory with it in Visual Studio Code. Set it once in `multiverse.toml` to use it every time:
+Run it anywhere inside your multiverse. Without a version, it opens the version directory you are in. With a [profile](https://code.visualstudio.com/docs/configure/profiles), the window always has your extensions and settings for Odoo, so you don't have to associate every version directory with it in Visual Studio Code. Set it once in `multiverse.toml` to use it every time:
 
 ```toml
 [code]
@@ -982,7 +954,6 @@ $ otk code [OPTIONS] [VERSION]
 ### Options
 
 * `-p, --profile <str>`: The Visual Studio Code profile to open it with, like `Odoo`. Defaults to `profile` in the `[code]` table of `multiverse.toml`. A profile that doesn't exist yet is created empty.
-* `--local`: Open it on your machine, even if it has a dev container.
 * `--help`: Show this message and exit.
 
 ## License
