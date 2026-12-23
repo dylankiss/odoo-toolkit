@@ -245,7 +245,7 @@ def test_write_vscode_config(tmp_path: Path) -> None:
 
     assert result.outcome == Outcome.UPDATED
     settings = json.loads((version_dir / ".vscode" / "settings.json").read_text())
-    # The interpreter is the one VS Code finds in `.venv`, so the dev container can use the image's instead.
+    # The interpreter is the one VS Code finds in `.venv`.
     assert "python.defaultInterpreterPath" not in settings
     assert settings["git.scanRepositories"] == ["upgrade"]
     # Vendored libraries are left out of searching and watching, but translations stay in, since people work on them.
@@ -291,7 +291,7 @@ def test_configure_language_server_gives_it_its_paths(tmp_path: Path) -> None:
     assert mv_configure.configure_language_server(version_dir).outcome == Outcome.UPDATED
 
     config = tomllib.loads((version_dir / "odools.toml").read_text())["config"][0]
-    # Relative to the workspace folder, so the same file works in a dev container. Enterprise comes first.
+    # Relative to the workspace folder. Enterprise comes first.
     assert config["python_path"] == "${workspaceFolder}/.venv/bin/python"
     assert config["odoo_path"] == "${workspaceFolder}/odoo"
     assert config["addons_paths"] == ["${workspaceFolder}/enterprise", "${workspaceFolder}/odoo/addons"]
@@ -307,154 +307,6 @@ def test_configure_language_server_leaves_out_what_is_not_there(tmp_path: Path) 
 
     # An empty list of addons paths would turn the automatic detection off, and a missing `tsserver` the default on.
     assert tomllib.loads((version_dir / "odools.toml").read_text())["config"] == [{}]
-
-
-def test_write_devcontainer_config(tmp_path: Path) -> None:
-    multiverse_dir = tmp_path / "mv"
-    version_dir = make_version_dir(multiverse_dir)
-    (version_dir / ".vscode").mkdir()
-
-    result = mv_configure.write_devcontainer_config(version_dir, reset=False)
-
-    assert result == RepoResult("devcontainer", Outcome.UPDATED, "wrote [b]devcontainer.json[/b]")
-    config_file = version_dir / ".devcontainer" / "devcontainer.json"
-    config = json.loads(config_file.read_text())
-    assert config["image"] == "dylankiss/odoo-dev:19.0"
-    # The multiverse is mounted at the same path, so links and worktrees work, and nothing else of your machine is.
-    assert config["workspaceMount"] == f"source={multiverse_dir},target={multiverse_dir},type=bind"
-    assert config["workspaceFolder"] == str(version_dir)
-    # What runs on your machine later can't be changed from the container, if it exists: there is no `.venv` here.
-    read_only = [mount for mount in config["mounts"] if mount.endswith("readonly")]
-    assert read_only[:2] == [
-        f"source={version_dir / name},target={version_dir / name},type=bind,readonly"
-        for name in (".devcontainer", ".vscode")
-    ]
-    # And the `.git` files of the worktrees, which say where their Git data is (see the test below for the rest).
-    assert read_only[2:4] == [
-        f"source={path},target={path},type=bind,readonly"
-        for path in (version_dir / "enterprise" / ".git", version_dir / "odoo" / ".git")
-    ]
-    # Claude Code finds the instructions of the container where it reads its own, and they can't be changed from inside.
-    instructions_file = version_dir / ".devcontainer" / "CLAUDE.md"
-    assert read_only[4:5] == [f"source={instructions_file},target=/home/odoo/.claude/CLAUDE.md,type=bind,readonly"]
-    # Claude Code keeps its login in a volume of its own, so you log in once and your own login stays out.
-    assert "source=otk-claude,target=/home/odoo/.claude,type=volume" in config["mounts"]
-    assert config["containerEnv"]["CLAUDE_CONFIG_DIR"] == "/home/odoo/.claude"
-    assert config["containerEnv"]["OTK_MULTIVERSE_DIR"] == str(multiverse_dir)
-    extensions = config["customizations"]["vscode"]["extensions"]
-    recommended = json.loads((mv_configure.MULTIVERSE_CONFIG_DIR / ".vscode" / "extensions.json").read_text())
-    assert extensions == ["anthropic.claude-code", *recommended["recommendations"]]
-    assert config["customizations"]["vscode"]["settings"]["python.defaultInterpreterPath"] == "/venv/main/bin/python"
-    assert "--cap-drop=ALL" in config["runArgs"]
-    assert "--name=otk-19.0-dev" in config["runArgs"]
-    # The services are only started when they don't run yet, which is quick to check.
-    command = config["initializeCommand"]
-    assert command.index("State.Health.Status") < command.index("otk dev db")
-    assert "otk-postgres" in command
-    assert "otk-mailpit" in command
-    # Odoo's Ruff rules can be newer than the Ruff in the image of a version, so the extension brings its own.
-    assert config["customizations"]["vscode"]["settings"]["ruff.importStrategy"] == "useBundled"
-    assert "--network=otk-dev" in config["runArgs"]
-    # Nothing commits in the container, so it doesn't need your Git identity.
-    assert "GIT_AUTHOR_NAME" not in config["containerEnv"]
-    assert config["containerEnv"]["GIT_OPTIONAL_LOCKS"] == "0"
-    assert config["containerEnv"]["GIT_CONFIG_KEY_0"] == "core.checkStat"
-    # Git's file system monitor doesn't work on the mounted multiverse, so a `core.fsmonitor` of yours would only warn.
-    assert config["containerEnv"]["GIT_CONFIG_KEY_2"] == "core.fsmonitor"
-    assert config["containerEnv"]["GIT_CONFIG_VALUE_2"] == "false"
-    assert config["containerEnv"]["GIT_CONFIG_COUNT"] == "3"
-    assert config["remoteEnv"]["SSH_AUTH_SOCK"] is None
-    launch = config["customizations"]["vscode"]["settings"]["launch"]["configurations"][0]
-    assert launch["program"] == str(version_dir / "odoo" / "odoo-bin")
-    assert launch["args"][0] == f"--addons-path={version_dir / 'enterprise'},{version_dir / 'odoo' / 'addons'}"
-    assert launch["args"][-2:] == ["-d", "${workspaceFolderBasename}"]
-    # Existing configuration is kept, unless resetting.
-    config_file.write_text("{}")
-    assert mv_configure.write_devcontainer_config(version_dir, reset=False).outcome == Outcome.SKIPPED
-    assert config_file.read_text() == "{}"
-    assert mv_configure.write_devcontainer_config(version_dir, reset=True).outcome == Outcome.UPDATED
-
-
-def test_write_devcontainer_config_protects_what_git_runs(tmp_path: Path) -> None:
-    multiverse_dir = tmp_path / "mv"
-    version_dir = make_version_dir(multiverse_dir)
-    bare_dir = multiverse_dir / ".worktree-source" / "odoo" / ".bare"
-    (bare_dir / "worktrees" / "odoo").mkdir(parents=True)
-    (bare_dir / "config").write_text("[core]\n\tbare = true\n")
-    (bare_dir / "worktrees" / "odoo" / "commondir").write_text("../..\n")
-    # A pinned repository is a regular clone in its version directory, and a worktree only has a `.git` file.
-    (version_dir / "odoofin" / ".git").mkdir(parents=True)
-    (version_dir / "odoo").mkdir(exist_ok=True)
-    (version_dir / "odoo" / ".git").write_text("gitdir: ../../.worktree-source/odoo/.bare/worktrees/odoo\n")
-
-    mv_configure.write_devcontainer_config(version_dir, reset=False)
-
-    config = json.loads((version_dir / ".devcontainer" / "devcontainer.json").read_text())
-    # The container can commit, but not change what Git runs on your machine later, or where Git finds it.
-    worktree_dir = bare_dir / "worktrees" / "odoo"
-    pinned_dir = version_dir / "odoofin" / ".git"
-    protected = [
-        bare_dir / "config",
-        bare_dir / "hooks",
-        worktree_dir / "commondir",
-        worktree_dir / "config.worktree",
-        pinned_dir / "config",
-        pinned_dir / "hooks",
-        version_dir / "enterprise" / ".git",
-        version_dir / "odoo" / ".git",
-    ]
-    read_only = [mount for mount in config["mounts"] if mount.endswith("readonly")]
-    assert read_only[1:9] == [f"source={path},target={path},type=bind,readonly" for path in protected]
-    # The rest of the Git data can be written, so staging, committing and switching branches work.
-    assert f"source={bare_dir},target={bare_dir},type=bind,readonly" not in config["mounts"]
-    assert f"source={pinned_dir},target={pinned_dir},type=bind,readonly" not in config["mounts"]
-    # What is missing is created empty, since a bind mount needs something to mount, and what's there is left alone.
-    assert (bare_dir / "config").read_text() == "[core]\n\tbare = true\n"
-    assert (worktree_dir / "config.worktree").read_text() == ""
-    assert (pinned_dir / "config").read_text() == ""
-    assert (pinned_dir / "hooks").is_dir()
-
-
-def test_write_devcontainer_config_hides_the_venv_of_your_machine(tmp_path: Path) -> None:
-    version_dir = make_version_dir(tmp_path / "mv")
-    venv_dir = version_dir / ".venv"
-    venv_dir.mkdir()
-
-    mv_configure.write_devcontainer_config(version_dir, reset=False)
-
-    config = json.loads((version_dir / ".devcontainer" / "devcontainer.json").read_text())
-    # It can't run here, so the container gets an empty one in memory that links to its own Python environment.
-    assert f"type=tmpfs,target={venv_dir},tmpfs-mode=1777" in config["mounts"]
-    assert not [mount for mount in config["mounts"] if mount.startswith(f"source={venv_dir}")]
-    assert f'ln -sfn "$f" "{venv_dir}/"' in config["postStartCommand"]
-    # Linking can fail without stopping the commands that follow it.
-    assert config["postStartCommand"].endswith("|| true")
-    assert config["postStartCommand"].startswith("git config --global --unset-all credential.helper")
-
-    # Without one, there is nothing to hide, and nothing to create in your version directory.
-    venv_dir.rmdir()
-    mv_configure.write_devcontainer_config(version_dir, reset=True)
-    config = json.loads((version_dir / ".devcontainer" / "devcontainer.json").read_text())
-    assert not [mount for mount in config["mounts"] if "tmpfs" in mount]
-    assert "/venv/main" not in config["postStartCommand"]
-
-
-def test_write_devcontainer_config_tells_claude_how_the_container_works(
-    tmp_path: Path,
-) -> None:
-    version_dir = make_version_dir(tmp_path / "mv")
-
-    mv_configure.write_devcontainer_config(version_dir, reset=False)
-
-    instructions = (version_dir / ".devcontainer" / "CLAUDE.md").read_text()
-    assert "Odoo 19.0" in instructions
-    assert f"`{version_dir / 'odoo' / 'odoo-bin'}`" in instructions
-    assert "`enterprise`, `odoo`" in instructions
-    assert "otk-postgres" in instructions
-    assert "no route out" in instructions
-    assert "otk dev egress" in instructions
-    # Every placeholder is filled in.
-    assert "$" not in instructions
 
 
 def test_link_skills_reads_the_skills_in_the_repository(tmp_path: Path) -> None:
@@ -528,234 +380,10 @@ def test_link_skills_keeps_your_own_skills_folder(tmp_path: Path) -> None:
     assert not (version_dir / ".claude" / "skills").is_symlink()
 
 
-def test_write_devcontainer_config_adds_the_extras_of_your_multiverse(
-    tmp_path: Path,
-) -> None:
-    version_dir = tmp_path / "mv" / "19.0"
-    version_dir.mkdir(parents=True)
-    (tmp_path / "mv" / "multiverse.toml").write_text(
-        "[devcontainer]\n"
-        'extensions = ["streetsidesoftware.code-spell-checker", "odoo.odoo"]\n'
-        "[devcontainer.settings]\n"
-        '"cSpell.allowCompoundWords" = true\n'
-        '"terminal.integrated.defaultProfile.linux" = "bash"\n',
-    )
-
-    mv_configure.write_devcontainer_config(version_dir, reset=False)
-
-    config = json.loads((version_dir / ".devcontainer" / "devcontainer.json").read_text())
-    vscode = config["customizations"]["vscode"]
-    # Your extensions come on top of the standard ones, without duplicates, and your settings win.
-    assert vscode["extensions"][-1] == "streetsidesoftware.code-spell-checker"
-    assert vscode["extensions"].count("odoo.odoo") == 1
-    assert vscode["settings"]["cSpell.allowCompoundWords"] is True
-    assert vscode["settings"]["terminal.integrated.defaultProfile.linux"] == "bash"
-
-
-def test_write_devcontainer_config_mounts_your_claude_folders_read_only(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    claude_dir = tmp_path / "claude"
-    (claude_dir / "skills").mkdir(parents=True)
-    (claude_dir / "projects").mkdir()
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
-    version_dir = tmp_path / "mv" / "19.0"
-    version_dir.mkdir(parents=True)
-    # `plugins` doesn't exist on your machine, and `projects` (your conversations) can't be mounted.
-    (tmp_path / "mv" / "multiverse.toml").write_text(
-        '[devcontainer]\nclaude_mounts = ["skills", "plugins", "projects"]\n'
-    )
-
-    mv_configure.write_devcontainer_config(version_dir, reset=False)
-
-    mounts = json.loads((version_dir / ".devcontainer" / "devcontainer.json").read_text())["mounts"]
-    assert f"source={claude_dir / 'skills'},target={mv_configure.CLAUDE_DIR}/skills,type=bind,readonly" in mounts
-    assert not [mount for mount in mounts if "plugins" in mount or "projects" in mount]
-
-
-def test_write_devcontainer_config_mounts_your_claude_folders_unless_you_opt_out(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    (tmp_path / "claude" / "skills").mkdir(parents=True)
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(tmp_path / "claude"))
-    version_dir = tmp_path / "mv" / "19.0"
-    version_dir.mkdir(parents=True)
-    config_file = version_dir / ".devcontainer" / "devcontainer.json"
-
-    mv_configure.write_devcontainer_config(version_dir, reset=False)
-    assert [mount for mount in json.loads(config_file.read_text())["mounts"] if str(tmp_path / "claude") in mount]
-
-    (tmp_path / "mv" / "multiverse.toml").write_text("[devcontainer]\nclaude_mounts = []\n")
-    mv_configure.write_devcontainer_config(version_dir, reset=True)
-    assert not [mount for mount in json.loads(config_file.read_text())["mounts"] if str(tmp_path / "claude") in mount]
-
-
-def test_write_devcontainer_config_enables_your_plugins_from_a_read_only_seed(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    claude_dir = tmp_path / "claude"
-    (claude_dir / "plugins").mkdir(parents=True)
-    (claude_dir / "settings.json").write_text(
-        json.dumps(
-            {
-                "model": "opus",
-                "hooks": {"Stop": []},
-                "enabledPlugins": {"on@market": True, "off@market": False},
-            },
-        ),
-    )
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
-    version_dir = tmp_path / "mv" / "19.0"
-    version_dir.mkdir(parents=True)
-    devcontainer_dir = version_dir / ".devcontainer"
-
-    mv_configure.write_devcontainer_config(version_dir, reset=False)
-
-    config = json.loads((devcontainer_dir / "devcontainer.json").read_text())
-    seed = mv_configure.CLAUDE_PLUGIN_SEED_DIR
-    # The plugins are a read-only seed of Claude Code, not the plugins folder it writes in.
-    assert f"source={claude_dir / 'plugins'},target={seed},type=bind,readonly" in config["mounts"]
-    assert config["containerEnv"]["CLAUDE_CODE_PLUGIN_SEED_DIR"] == seed
-    # Only the plugins you enabled are enabled, and nothing else of your settings gets in.
-    managed = devcontainer_dir / "managed-settings.json"
-    assert json.loads(managed.read_text()) == {"enabledPlugins": {"on@market": True}}
-    managed_mount = f"source={managed},target={mv_configure.CLAUDE_MANAGED_SETTINGS},type=bind,readonly"
-    assert managed_mount in config["mounts"]
-
-    # Opting out removes all of it, including a file written earlier.
-    (tmp_path / "mv" / "multiverse.toml").write_text("[devcontainer]\nclaude_mounts = []\n")
-    mv_configure.write_devcontainer_config(version_dir, reset=True)
-    config = json.loads((devcontainer_dir / "devcontainer.json").read_text())
-    assert not managed.exists()
-    assert "CLAUDE_CODE_PLUGIN_SEED_DIR" not in config["containerEnv"]
-    assert not [mount for mount in config["mounts"] if str(claude_dir) in mount or "managed-settings" in mount]
-
-
-@pytest.mark.parametrize(
-    ("settings", "enabled"),
-    [
-        (None, None),
-        ("{broken", None),
-        ('{"enabledPlugins": ["a@b"]}', None),
-        ('{"enabledPlugins": {"a@b": true, "c@d": false, "e@f": "yes"}}', {"a@b": True}),
-    ],
-)
-def test_write_devcontainer_config_enables_only_the_plugins_it_can_read(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, settings: str | None, enabled: dict[str, bool] | None
-) -> None:
-    claude_dir = tmp_path / "claude"
-    (claude_dir / "plugins").mkdir(parents=True)
-    if settings is not None:
-        (claude_dir / "settings.json").write_text(settings)
-    monkeypatch.setenv("CLAUDE_CONFIG_DIR", str(claude_dir))
-    version_dir = make_version_dir(tmp_path / "mv")
-
-    mv_configure.write_devcontainer_config(version_dir, reset=False)
-
-    managed = version_dir / ".devcontainer" / "managed-settings.json"
-    # Settings that are missing, broken or of another shape enable nothing, and a plugin is only enabled by `true`.
-    assert (json.loads(managed.read_text()) if managed.exists() else None) == (
-        {"enabledPlugins": enabled} if enabled else None
-    )
-
-
 def write_user_config(tmp_path: Path, content: str) -> None:
     config_file = tmp_path / "xdg-config" / "odoo-toolkit" / "config.toml"
     config_file.parent.mkdir(parents=True, exist_ok=True)
     config_file.write_text(content)
-
-
-def test_write_devcontainer_config_turns_off_what_only_reaches_for_refused_hosts(tmp_path: Path) -> None:
-    version_dir = make_version_dir(tmp_path / "mv")
-
-    mv_configure.write_devcontainer_config(version_dir, reset=False)
-
-    config = json.loads((version_dir / ".devcontainer" / "devcontainer.json").read_text())
-    settings = config["customizations"]["vscode"]["settings"]
-    # Copilot, the AI features of GitLens and telemetry would only try the hosts the proxy refuses.
-    assert settings["chat.disableAIFeatures"] is True
-    assert settings["telemetry.telemetryLevel"] == "off"
-    assert settings["gitlens.ai.enabled"] is False
-
-
-def test_write_devcontainer_config_sends_the_network_through_the_proxy(tmp_path: Path) -> None:
-    version_dir = make_version_dir(tmp_path / "mv")
-
-    mv_configure.write_devcontainer_config(version_dir, reset=False)
-
-    config = json.loads((version_dir / ".devcontainer" / "devcontainer.json").read_text())
-    # The container has no route out: it's on the network of the services, which only the proxy leaves, and opening it
-    # makes sure the proxy runs.
-    assert "--network=otk-dev" in config["runArgs"]
-    assert "otk-egress" in config["initializeCommand"]
-    # A stopped container on a network that is gone is removed, so it is created again, and a running one isn't.
-    assert "docker rm otk-19.0-dev" in config["initializeCommand"]
-    assert "docker rm -f" not in config["initializeCommand"]
-    env = config["containerEnv"]
-    # Everything that honors the proxy variables uses the proxy, and the services next to the container don't need it.
-    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
-        assert env[name] == "http://otk-egress:3128"
-    # Claude Code's telemetry and update checks would only be refused.
-    assert env["CLAUDE_CODE_DISABLE_NONESSENTIAL_TRAFFIC"] == "1"
-    for name in ("NO_PROXY", "no_proxy"):
-        assert env[name].split(",")[:2] == ["otk-postgres", "otk-mailpit"]
-
-
-# Answers like Docker would, for a dev container created from build `old`, stopped unless `RUNNING` is set.
-FAKE_DOCKER = """#!/bin/sh
-echo "$*" >> "$DOCKER_LOG"
-case "$*" in
-    *State.Health.Status*) echo healthy ;;
-    *State.Running*) echo true ;;
-    "network inspect"*) echo net ;;
-    *NetworkSettings*) echo "net " ;;
-    "image inspect"*) [ -n "$IMAGE_ID" ] && echo "$IMAGE_ID" || exit 1 ;;
-    *.Image*) echo old ;;
-    "rm "*) [ -z "$RUNNING" ] ;;
-esac
-"""
-
-
-@pytest.mark.parametrize(
-    ("image_id", "running", "removed"),
-    [
-        ("new", "", ["rm otk-19.0-dev", "image rm old"]),
-        ("old", "", []),
-        ("new", "1", []),
-        ("", "", []),
-    ],
-    ids=["outdated", "current", "running", "image-missing"],
-)
-def test_opening_a_dev_container_replaces_a_stopped_one_of_an_earlier_build(
-    tmp_path: Path, image_id: str, running: str, removed: list[str]
-) -> None:
-    version_dir = make_version_dir(tmp_path / "mv")
-    mv_configure.write_devcontainer_config(version_dir, reset=False)
-    command = json.loads((version_dir / ".devcontainer" / "devcontainer.json").read_text())["initializeCommand"]
-    bin_dir = tmp_path / "bin"
-    bin_dir.mkdir()
-    (bin_dir / "docker").write_text(FAKE_DOCKER)
-    (bin_dir / "docker").chmod(0o755)
-    log = tmp_path / "docker.log"
-
-    subprocess.run(
-        ["sh", "-c", command],
-        env={"PATH": f"{bin_dir}:/usr/bin:/bin", "DOCKER_LOG": str(log), "IMAGE_ID": image_id, "RUNNING": running},
-        check=True,
-    )
-
-    calls = log.read_text().splitlines()
-    assert "image inspect -f {{.Id}} dylankiss/odoo-dev:19.0" in calls
-    # A running container is never forced out, and only the build the removed container used goes with it.
-    assert [call for call in calls if call.startswith("image rm")] == [call for call in removed if "image" in call]
-    assert all("-f" not in call.split() for call in calls if call.startswith(("rm", "image rm")))
-    if removed:
-        assert "rm otk-19.0-dev" in calls
-    else:
-        assert "image rm old" not in calls
 
 
 def test_get_allowed_domains_defaults_to_what_claude_code_and_vscode_need() -> None:
@@ -877,23 +505,6 @@ def test_get_allowed_domains_allows_nothing_when_your_config_is_broken(tmp_path:
     assert allowed_domains.get_allowed_domains() == []
 
 
-def test_write_devcontainer_config_refuses_a_multiverse_the_container_needs(
-    tmp_path: Path,
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    def check_mountable(_multiverse_dir: Path) -> str:
-        return "The multiverse can't be here."
-
-    monkeypatch.setattr(mv_configure, "check_mountable", check_mountable)
-    version_dir = tmp_path / "mv" / "19.0"
-    version_dir.mkdir(parents=True)
-
-    result = mv_configure.write_devcontainer_config(version_dir, reset=False)
-
-    assert result == RepoResult("devcontainer", Outcome.WARNING, "The multiverse can't be here.")
-    assert not (version_dir / ".devcontainer").exists()
-
-
 @pytest.mark.usefixtures("github")
 def test_cli_setup_keeps_the_branch_suffix_you_gave(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
     stub_slow_steps(monkeypatch)
@@ -908,34 +519,90 @@ def test_cli_setup_keeps_the_branch_suffix_you_gave(tmp_path: Path, monkeypatch:
     assert git(root / ".worktree-source" / "odoo" / ".bare", "config", "otk.branchSuffix") == "abcd"
 
 
+def write_old_devcontainer(version_dir: Path, config: dict[str, Any]) -> Path:
+    """Write a `.devcontainer` folder like the ones `otk mv setup --devcontainer` wrote before 6.0.0."""
+    devcontainer_dir = version_dir / ".devcontainer"
+    devcontainer_dir.mkdir()
+    (devcontainer_dir / "devcontainer.json").write_text(json.dumps(config))
+    (devcontainer_dir / "CLAUDE.md").write_text("# Instructions\n")
+    (devcontainer_dir / "managed-settings.json").write_text("{}")
+    return devcontainer_dir
+
+
 @pytest.mark.usefixtures("github")
-def test_cli_setup_devcontainer_is_opt_in(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+def test_cli_setup_update_config_removes_the_dev_container_it_wrote(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
     stub_slow_steps(monkeypatch)
     root = tmp_path / "mv"
-    runner = CliRunner()
-
     assert run_setup(root, "-b", "19.0", "-r", "odoo").exit_code == 0
-    assert not (root / "19.0" / ".devcontainer").exists()
+    written = write_old_devcontainer(
+        root / "19.0", {"name": "Odoo 19.0", "image": "dylankiss/odoo-dev:19.0", "runArgs": ["--name=otk-19.0-dev"]}
+    )
 
-    result = run_setup(root, "-b", "19.0", "-r", "odoo", "--devcontainer")
+    # Without `--update-config`, the configuration files are left alone, and you're told how to remove it.
+    result = run_setup(root, "-b", "19.0", "-r", "odoo")
+    assert result.exit_code == 0, result.output
+    assert written.is_dir()
+    assert "the dev container is gone" in " ".join(result.output.split())
+
+    result = run_setup(root, "-b", "19.0", "-r", "odoo", "--update-config")
 
     assert result.exit_code == 0, result.output
-    assert (root / "19.0" / ".devcontainer" / "devcontainer.json").is_file()
-    # The settings only you can change are explained.
-    assert "dev.containers.copyGitConfig" in result.output
+    assert not written.exists()
 
-    # A version that has one keeps it without the option, and it's only overwritten when asked to.
-    setup = ["mv", "setup", "-d", str(root), "-b", "19.0", "-r", "odoo"]
-    config_file = root / "19.0" / ".devcontainer" / "devcontainer.json"
-    config_file.write_text("{}")
-    assert runner.invoke(app, setup).exit_code == 0
-    assert config_file.read_text() == "{}"
-    assert runner.invoke(app, [*setup, "--update-config"]).exit_code == 0
-    assert "image" in json.loads(config_file.read_text())
-    # Unless you opt out.
-    config_file.write_text("{}")
-    assert runner.invoke(app, [*setup, "--update-config", "--no-devcontainer"]).exit_code == 0
-    assert config_file.read_text() == "{}"
+
+@pytest.mark.parametrize(
+    ("config", "extra", "kept"),
+    [
+        ({"name": "Mine", "image": "python:3.12"}, None, ["CLAUDE.md", "devcontainer.json", "managed-settings.json"]),
+        # One `otk` wrote, with a file of yours added to it, keeps that file.
+        ({"name": "Odoo 19.0", "runArgs": ["--name=otk-19.0-dev"]}, "notes.md", ["notes.md"]),
+    ],
+    ids=["yours", "with-your-file"],
+)
+@pytest.mark.usefixtures("github")
+def test_cli_setup_update_config_keeps_what_is_yours_in_a_dev_container(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, config: dict[str, Any], extra: str | None, kept: list[str]
+) -> None:
+    stub_slow_steps(monkeypatch)
+    root = tmp_path / "mv"
+    assert run_setup(root, "-b", "19.0", "-r", "odoo").exit_code == 0
+    devcontainer_dir = write_old_devcontainer(root / "19.0", config)
+    if extra:
+        (devcontainer_dir / extra).write_text("mine")
+
+    result = run_setup(root, "-b", "19.0", "-r", "odoo", "--update-config")
+
+    assert result.exit_code == 0, result.output
+    assert sorted(path.name for path in devcontainer_dir.iterdir()) == kept
+
+
+def test_cli_setup_has_no_devcontainer_option(tmp_path: Path) -> None:
+    result = run_setup(tmp_path / "mv", "--devcontainer")
+
+    assert result.exit_code == 2
+    assert "No such option" in result.output
+
+
+@pytest.mark.parametrize("content", [None, "{ not json"], ids=["without-config", "unreadable-config"])
+@pytest.mark.usefixtures("github")
+def test_cli_setup_update_config_keeps_a_dev_container_it_cannot_tell_is_its_own(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch, content: str | None
+) -> None:
+    stub_slow_steps(monkeypatch)
+    root = tmp_path / "mv"
+    assert run_setup(root, "-b", "19.0", "-r", "odoo").exit_code == 0
+    devcontainer_dir = root / "19.0" / ".devcontainer"
+    devcontainer_dir.mkdir()
+    (devcontainer_dir / "CLAUDE.md").write_text("# Mine\n")
+    if content is not None:
+        (devcontainer_dir / "devcontainer.json").write_text(content)
+
+    result = run_setup(root, "-b", "19.0", "-r", "odoo", "--update-config")
+
+    assert result.exit_code == 0, result.output
+    assert (devcontainer_dir / "CLAUDE.md").read_text() == "# Mine\n"
 
 
 def test_parse_requirements(tmp_path: Path) -> None:
