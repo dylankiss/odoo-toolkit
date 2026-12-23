@@ -28,7 +28,7 @@ from .images import (
     get_remote_image_layout,
 )
 from .postgres import ensure_roles
-from .runtime import COMPOSE_FILE, DB_FORWARD_HOST, ROLE_LABEL, RUN_LABEL, Role, get_image_tag, get_user_ids
+from .runtime import COMPOSE_FILE, DB_HOST, ROLE_LABEL, RUN_LABEL, Role, get_image_tag, get_user_ids
 
 # The containers of odoo-toolkit 3.x, which use the same ports on your machine.
 OLD_CONTAINERS = ("postgres", "mailpit", "pgadmin")
@@ -73,9 +73,7 @@ def check_docker() -> None:
 
 def get_db_port() -> int | None:
     """Get the port PostgreSQL is published on, on your machine, if it's running."""
-    result = subprocess.run(
-        ["docker", "port", DB_FORWARD_HOST, "5432/tcp"], capture_output=True, text=True, check=False
-    )
+    result = subprocess.run(["docker", "port", DB_HOST, "5432/tcp"], capture_output=True, text=True, check=False)
     port = result.stdout.strip().splitlines()[0].rpartition(":")[2] if result.stdout.strip() else ""
     return int(port) if port.isdigit() else None
 
@@ -84,7 +82,7 @@ def start_services(*, db_port: int | None = None, pgadmin: bool = False, pull: b
     """Start the shared services, and wait until PostgreSQL accepts connections.
 
     :param db_port: The port to publish PostgreSQL on, or None to keep the one it runs on (5432 at first). Changing it
-        restarts the forwarder, which interrupts the connections to PostgreSQL.
+        recreates PostgreSQL, which interrupts its connections. The databases stay, in its volume.
     :param pgadmin: Whether to start pgAdmin as well.
     :param pull: Whether to pull newer builds of the images first. A service whose image changed is recreated.
     :raises Exit: If the services couldn't be started.
