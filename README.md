@@ -60,7 +60,6 @@ $ otk [OPTIONS] COMMAND [ARGS]...
 | [`otk dev shell`](#otk-dev-shell) | Open a shell in the Odoo container of the current Odoo Multiverse version directory. |
 | [`otk dev stop`](#otk-dev-stop)   | Stop the Odoo containers started with `otk dev run`.                                 |
 | [`otk dev db`](#otk-dev-db)       | Start PostgreSQL and Mailpit, the services Odoo uses, without starting Odoo.        |
-| [`otk dev egress`](#otk-dev-egress) | Apply the allowed domains of the dev containers, and show what they were refused.  |
 | [`otk dev pull`](#otk-dev-pull)   | Pull the newer builds of the Docker images of this toolkit you have.                 |
 | [`otk dev clean`](#otk-dev-clean) | Remove the Docker containers and images of this toolkit that only take space.       |
 
@@ -374,25 +373,6 @@ $ otk dev db [OPTIONS]
 * `-p, --port <int>`: The port to reach PostgreSQL on, on your machine. Defaults to the one it runs on, or `5432`. Changing it interrupts the connections to PostgreSQL for a moment.
 * `--pgadmin`: Start pgAdmin as well, on `http://localhost:5050`.
 * `--pull`: Pull newer builds of the images first. A service whose image changed is recreated, which keeps its data.
-* `--help`: Show this message and exit.
-
-
-## `otk dev egress`
-
-**Apply the allowed domains of the dev containers, and show what they were refused.**
-
-The [dev containers](#dev-container) have no route out, except through a proxy that only lets the domains in `allowed_domains` in the `[devcontainer]` table of your odoo-toolkit configuration file (`~/.config/odoo-toolkit/config.toml`, or in `$XDG_CONFIG_HOME`) through. It replaces the default list, which this command writes into the file the first time, for you to edit. Run this command after changing it: the dev containers pick it up right away. `otk dev db` applies it as well. With `--check`, it also tries to reach the internet from the network of the dev containers, directly and through the proxy, to prove that nothing gets out that shouldn't.
-
-### Usage
-
-```console
-$ otk dev egress [OPTIONS]
-```
-
-### Options
-
-* `--start`: Start the shared services if the proxy isn't running.
-* `--check`: Check that the network of the dev containers has no route out except the proxy, and that the proxy only lets the allowed domains through, with a throwaway container.
 * `--help`: Show this message and exit.
 
 
@@ -800,7 +780,7 @@ Open a version directory (like `code <multiverse-folder>/19.0`) in your editor t
 
 Odoo's skills (the `skills/` folder of the Odoo repository: guidelines, review, security and git conventions) are linked into `.claude/skills` of every version directory, so Claude Code finds them there. It is a link to the repository, so they are the ones of the checked out branch, and nothing is copied. Only the newest versions have a `skills/` folder, so an older version links to the skills of the newest version that has them, until it has its own.
 
-The toolkit doesn't isolate AI agents. To sandbox Claude Code, in the multiverse and everywhere else, use [claude-sandbox](https://github.com/dylankiss/claude-sandbox). Before 6.0.0, `--devcontainer` wrote a dev container configuration in every version directory: `--update-config` removes it, keeping the files you added there, and [`otk dev clean`](#otk-dev-clean) removes the old containers.
+The toolkit doesn't isolate AI agents. To sandbox Claude Code, in the multiverse and everywhere else, use [claude-sandbox](https://github.com/dylankiss/claude-sandbox). Before 6.0.0, `--devcontainer` wrote a dev container configuration in every version directory: `--update-config` removes it, keeping the files you added there, and [`otk dev clean`](#otk-dev-clean) removes the old containers. The next `otk dev run` or `otk dev db` also removes the proxy that limited them, but not its volumes and network: remove those with `docker volume rm otk-egress-logs otk-egress-spool` and `docker network rm otk-dev`.
 
 ### Usage
 

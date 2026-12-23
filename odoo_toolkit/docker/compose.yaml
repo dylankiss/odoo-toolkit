@@ -1,8 +1,5 @@
 # The services shared by every Odoo development server started with `otk dev run`.
 # Odoo itself runs in its own container per run, on this project's network.
-#
-# The dev containers are on an internal network (`dev`) that has no route out. PostgreSQL and Mailpit are on it, and so is
-# the proxy, the only one that also reaches the internet, which only lets the allowed domains through.
 name: otk
 
 services:
@@ -33,7 +30,7 @@ services:
     # Only on networks without a route out: a superuser can run programs in the container (`COPY ... TO PROGRAM`), which
     # would otherwise reach the internet for whatever connects to it. The next service gives it the open network and your
     # machine.
-    networks: [db, dev]
+    networks: [db]
     healthcheck:
       test: ["CMD", "pg_isready", "--username", "postgres"]
       interval: 2s
@@ -74,25 +71,6 @@ services:
     ports:
       - 127.0.0.1:1025:1025  # SMTP
       - 127.0.0.1:8025:8025  # Web interface
-    networks: [default, dev]
-
-  egress:
-    image: ubuntu/squid:6.6-24.04_edge
-    container_name: otk-egress
-    # The domains come from your configuration, which `otk dev db` and `otk dev egress` write in this folder.
-    volumes:
-      - ./egress/squid.conf:/etc/squid/squid.conf:ro
-      - ${OTK_EGRESS_DIR:-./egress}:/etc/squid/otk:ro
-      # The image declares these as volumes, so name them instead of getting new anonymous ones every time the container
-      # is created. `otk dev egress` reads the refused domains from the access log.
-      - otk-egress-logs:/var/log/squid
-      - otk-egress-spool:/var/spool/squid
-    networks: [default, dev]
-    healthcheck:
-      test: ["CMD-SHELL", "bash -c '</dev/tcp/127.0.0.1/3128'"]
-      interval: 2s
-      timeout: 5s
-      retries: 30
 
   pgadmin:
     image: dpage/pgadmin4:9
@@ -121,18 +99,11 @@ volumes:
     name: otk-mailpit-data
   otk-pgadmin-data:
     name: otk-pgadmin-data
-  otk-egress-logs:
-    name: otk-egress-logs
-  otk-egress-spool:
-    name: otk-egress-spool
 
 networks:
   default:
     name: otk
-  # PostgreSQL's own network, and the one of the dev containers: neither has a route out.
+  # PostgreSQL's own network, which has no route out.
   db:
     name: otk-db
-    internal: true
-  dev:
-    name: otk-dev
     internal: true
