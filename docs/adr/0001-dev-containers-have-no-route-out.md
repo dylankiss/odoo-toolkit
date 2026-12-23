@@ -1,5 +1,8 @@
 # Dev containers have no route out except the egress proxy
 
+Superseded by [ADR 0003](0003-agent-isolation-lives-outside-the-toolkit.md): agent isolation lives in
+[claude-sandbox](https://github.com/dylankiss/claude-sandbox), outside the toolkit.
+
 Amended by [ADR 0002](0002-editor-on-the-host-agents-in-the-agent-container.md): the dev container became the agent
 container, and the editor runs on the user's machine.
 

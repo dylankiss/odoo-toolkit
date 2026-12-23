@@ -1,5 +1,8 @@
 # The editor runs on the user's machine, only the agents run in the agent container
 
+Superseded by [ADR 0003](0003-agent-isolation-lives-outside-the-toolkit.md): agent isolation lives in
+[claude-sandbox](https://github.com/dylankiss/claude-sandbox), outside the toolkit.
+
 Visual Studio Code in the dev container was too slow, so the dev container is gone. The editor runs on the user's
 machine, and an agent container per Odoo version runs only Claude Code, and Odoo when it is started with
 `--restricted`. The isolation of ADR 0001 stays as it was: the agent container has the same mounts, read-only paths and
