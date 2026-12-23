@@ -28,7 +28,6 @@ from .images import (
     get_remote_image_layout,
 )
 from .postgres import ensure_roles
-from .proxy import get_proxy_logs, reload_proxy, write_allowed_domains
 from .runtime import COMPOSE_FILE, DB_FORWARD_HOST, ROLE_LABEL, RUN_LABEL, Role, get_image_tag, get_user_ids
 
 # The containers of odoo-toolkit 3.x, which use the same ports on your machine.
@@ -92,17 +91,17 @@ def start_services(*, db_port: int | None = None, pgadmin: bool = False, pull: b
     """
     check_docker()
     db_port = db_port or get_db_port() or DEFAULT_DB_PORT
-    egress_dir, domains_removed = write_allowed_domains()
     cmd = ["docker", "compose", "--file", str(COMPOSE_FILE)]
     if pgadmin:
         cmd += ["--profile", "pgadmin"]
-    cmd += ["up", "--detach", "--wait", "--quiet-pull", *(["--pull", "always"] if pull else [])]
+    # Removing the orphans removes the containers of services the toolkit no longer has, like the proxy of before 6.0.0.
+    cmd += ["up", "--detach", "--wait", "--quiet-pull", "--remove-orphans", *(["--pull", "always"] if pull else [])]
     previous_ids = {image: get_image_id(image) for image in get_service_images()} if pull else {}
     with TransientProgress() as progress:
         progress.add_task("Starting PostgreSQL and Mailpit", total=None)
         result = subprocess.run(
             cmd,
-            env=os.environ | {"OTK_DB_PORT": str(db_port), "OTK_EGRESS_DIR": str(egress_dir)},
+            env=os.environ | {"OTK_DB_PORT": str(db_port)},
             capture_output=True,
             text=True,
             check=False,
@@ -114,13 +113,9 @@ def start_services(*, db_port: int | None = None, pgadmin: bool = False, pull: b
                 "\nThe containers of odoo-toolkit 3.x use the same ports. Stop them with "
                 "[b]docker compose --project-name odoo-dev down[/b] (your data stays).\n"
             )
-        if proxy_logs := get_proxy_logs():
-            hint += f"\nThe proxy of the dev containers logged:\n{proxy_logs}\n"
         print_error(f"Starting the services failed.{hint}", result.stderr.strip())
         raise Exit(1)
     ensure_roles()
-    # A proxy that was already running reads the domains you allow now.
-    reload_proxy(restart=domains_removed)
     # The services were recreated from the new builds, so the earlier ones aren't used anymore.
     for image, previous_id in previous_ids.items():
         remove_replaced_image(image, previous_id)

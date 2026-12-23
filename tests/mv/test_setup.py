@@ -7,7 +7,6 @@ from typing import Any
 import pytest
 from typer.testing import CliRunner
 
-from odoo_toolkit.dev import allowed_domains
 from odoo_toolkit.git_cli import Git
 from odoo_toolkit.main import app
 from odoo_toolkit.mv import clone as mv_clone
@@ -386,129 +385,8 @@ def test_link_skills_keeps_your_own_skills_folder(tmp_path: Path) -> None:
     assert not (version_dir / ".claude" / "skills").is_symlink()
 
 
-def write_user_config(tmp_path: Path, content: str) -> None:
-    config_file = tmp_path / "xdg-config" / "odoo-toolkit" / "config.toml"
-    config_file.parent.mkdir(parents=True, exist_ok=True)
-    config_file.write_text(content)
-
-
-def test_get_allowed_domains_defaults_to_what_claude_code_and_vscode_need() -> None:
-    domains = allowed_domains.get_allowed_domains()
-
-    assert domains == list(allowed_domains.DEFAULT_ALLOWED_DOMAINS)
-    assert "api.anthropic.com" in domains
-    assert "www.odoo.com" in domains
-    # Odoo's own hosts, but not the domain of every Odoo Online database, which anyone can create.
-    assert "*.odoo.com" not in domains
-    assert "*.vo.msecnd.net" not in domains
-    # Anything a container can reach is a way to send data out, so the registries and GitHub are yours to add.
-    assert not [domain for domain in domains if "github" in domain or "pypi" in domain or "googleapis" in domain]
-
-
-def test_get_allowed_domains_uses_your_list_without_what_is_not_a_domain(tmp_path: Path) -> None:
-    write_user_config(
-        tmp_path,
-        '[devcontainer]\nallowed_domains = ["PyPI.org", "*.github.com", "pypi.org", "https://bad.example/path", "*", "x"]\n',
-    )
-
-    assert allowed_domains.get_allowed_domains() == ["pypi.org", "*.github.com"]
-
-
 def read_user_config(tmp_path: Path) -> str:
     return (tmp_path / "xdg-config" / "odoo-toolkit" / "config.toml").read_text()
-
-
-def test_ensure_allowed_domains_configured_creates_the_file_with_the_defaults(tmp_path: Path) -> None:
-    assert allowed_domains.ensure_allowed_domains_configured() is True
-
-    config = tomllib.loads(read_user_config(tmp_path))
-    assert config["devcontainer"]["allowed_domains"] == list(allowed_domains.DEFAULT_ALLOWED_DOMAINS)
-    # Now that it's listed, it's yours: running it again changes nothing.
-    content = read_user_config(tmp_path)
-    assert allowed_domains.ensure_allowed_domains_configured() is False
-    assert read_user_config(tmp_path) == content
-
-
-def test_ensure_allowed_domains_configured_keeps_the_rest_of_your_file(tmp_path: Path) -> None:
-    original = '# mine\n[weblate.authors]\nalice = { name = "Alice", email = "a@example.com" }'
-    write_user_config(tmp_path, original)
-
-    assert allowed_domains.ensure_allowed_domains_configured() is True
-
-    content = read_user_config(tmp_path)
-    assert content.startswith(original)
-    config = tomllib.loads(content)
-    assert config["weblate"]["authors"]["alice"]["name"] == "Alice"
-    assert config["devcontainer"]["allowed_domains"] == list(allowed_domains.DEFAULT_ALLOWED_DOMAINS)
-
-
-def test_ensure_allowed_domains_configured_adds_the_list_to_your_devcontainer_table(tmp_path: Path) -> None:
-    write_user_config(tmp_path, "[devcontainer] # mine\nother = 1\n\n[weblate]\nx = 2\n")
-
-    assert allowed_domains.ensure_allowed_domains_configured() is True
-
-    config = tomllib.loads(read_user_config(tmp_path))
-    assert config["devcontainer"]["other"] == 1
-    assert config["devcontainer"]["allowed_domains"] == list(allowed_domains.DEFAULT_ALLOWED_DOMAINS)
-    assert config["weblate"] == {"x": 2}
-
-
-def test_ensure_allowed_domains_configured_does_not_write_what_does_not_read_back_as_the_defaults(
-    tmp_path: Path,
-) -> None:
-    # `[devcontainer]` is in the text of a string, which the key would land in, instead of in a table.
-    content = "devcontainer.other = 1\nnote = '''\n[devcontainer]\n'''\n"
-    write_user_config(tmp_path, content)
-
-    assert allowed_domains.ensure_allowed_domains_configured() is False
-    assert read_user_config(tmp_path) == content
-
-
-def test_ensure_allowed_domains_configured_does_not_write_invalid_toml(
-    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
-) -> None:
-    write_user_config(tmp_path, "[weblate]\nx = 1\n")
-    loads = tomllib.loads
-
-    def fail_for_the_result(text: str) -> dict[str, Any]:
-        if "allowed_domains" in text:
-            msg = "invalid"
-            raise tomllib.TOMLDecodeError(msg, text, 0)
-        return loads(text)
-
-    monkeypatch.setattr(allowed_domains.tomllib, "loads", fail_for_the_result)
-
-    assert allowed_domains.ensure_allowed_domains_configured() is False
-    assert read_user_config(tmp_path) == "[weblate]\nx = 1\n"
-
-
-@pytest.mark.parametrize(
-    "content",
-    [
-        '[devcontainer]\nallowed_domains = ["pypi.org"]\n',
-        "[devcontainer]\nallowed_domains = []\n",
-        "[devcontainer\nbroken = ",
-        "devcontainer = { other = 1 }\n",
-        "devcontainer = 3\n",
-    ],
-)
-def test_ensure_allowed_domains_configured_leaves_your_file_alone_when_it_can_not_add_to_it(
-    tmp_path: Path, content: str
-) -> None:
-    write_user_config(tmp_path, content)
-
-    assert allowed_domains.ensure_allowed_domains_configured() is False
-    assert read_user_config(tmp_path) == content
-
-
-@pytest.mark.parametrize(
-    "content",
-    ["[devcontainer\nallowed_domains = ", "[devcontainer]\nallowed_domains = 3\n"],
-)
-def test_get_allowed_domains_allows_nothing_when_your_config_is_broken(tmp_path: Path, content: str) -> None:
-    write_user_config(tmp_path, content)
-
-    assert allowed_domains.get_allowed_domains() == []
 
 
 @pytest.mark.usefixtures("github")
