@@ -116,7 +116,8 @@ def test_config_reports_a_broken_weblate_json(tmp_path: Path) -> None:
     result = CliRunner().invoke(app, ["wl", "config", "sale", "-p", "odoo-19", "--addons-path", str(tmp_path)])
 
     assert result.exit_code == 1
-    assert "could not be loaded" in result.output
+    # The message is in a box that wraps it, wherever the long temporary path ends.
+    assert "could not be loaded" in " ".join(result.output.replace("│", " ").split())
     assert not isinstance(result.exception, ValueError)
 
 
