@@ -762,7 +762,7 @@ The command will basically do the following:
 
 7. Write a `ruff.toml` that extends the rules of `odoo` for the other repositories, and link Odoo's [skills](#otk-mv-setup) into `.claude/skills`.
 
-8. Write the [Visual Studio Code configuration](odoo_toolkit/multiverse_config/.vscode) in each version's `.vscode` directory: recommended extensions, settings using the version's `.venv`, and tasks and debug configurations to run Odoo with [`otk dev run`](#otk-dev-run), where `F5` runs it with the debugger.
+8. Write the [Visual Studio Code configuration](odoo_toolkit/multiverse_config/.vscode) in each version's `.vscode` directory: recommended extensions, settings using the version's `.venv`, and tasks and debug configurations to run Odoo with [`otk dev run`](#otk-dev-run), where `F5` runs it with the debugger. The settings also switch off what Visual Studio Code would otherwise run or download by itself from the files in the version, like test discovery, automatic tasks and the schemas XML files point to, so code an AI agent wrote doesn't run on your machine without you starting it.
 
 After all that is done, your directory structure should look like this with the default repositories selected:
 
