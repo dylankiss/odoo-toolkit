@@ -248,6 +248,12 @@ def test_write_vscode_config(tmp_path: Path) -> None:
     # The interpreter is the one VS Code finds in `.venv`.
     assert "python.defaultInterpreterPath" not in settings
     assert settings["git.scanRepositories"] == ["upgrade"]
+    # Visual Studio Code runs outside the sandbox, so it doesn't run or fetch what files in the version point to by itself.
+    assert settings["python.testing.pytestEnabled"] is False
+    assert settings["python.testing.unittestEnabled"] is False
+    assert settings["task.allowAutomaticTasks"] == "off"
+    assert settings["xml.downloadExternalResources.enabled"] is False
+    assert settings["xml.validation.resolveExternalEntities"] is False
     # Vendored libraries are left out of searching and watching, but translations stay in, since people work on them.
     assert settings["search.exclude"]["**/static/lib"] is True
     assert settings["files.watcherExclude"]["**/static/lib/**"] is True
